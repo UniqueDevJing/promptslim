@@ -6,7 +6,7 @@
 
 [![PyPI version](https://img.shields.io/pypi/v/promptslim?style=flat-square)](https://pypi.org/project/promptslim/)
 [![Python](https://img.shields.io/pypi/pyversions/promptslim)](https://pypi.org/project/promptslim/)
-[![CI](https://github.com/JING04-PRODUCER/promptslim/actions/workflows/python-test.yml/badge.svg)](https://github.com/JING04-PRODUCER/promptslim/actions/workflows/python-test.yml)
+[![CI](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml/badge.svg)](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Downloads](https://img.shields.io/pypi/dm/promptslim)](https://pypi.org/project/promptslim/)
 

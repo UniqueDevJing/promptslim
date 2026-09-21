@@ -3,7 +3,7 @@
 ## Getting Started
 
 ```bash
-git clone https://github.com/JING04-PRODUCER/promptslim.git
+git clone https://github.com/UniqueDevJing/promptslim.git
 cd promptslim
 pip install -e .
 ```

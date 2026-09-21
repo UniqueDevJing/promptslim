@@ -229,7 +229,7 @@ def scene_summary() -> list[Image.Image]:
         "  ╠══════════════════════════════════════╣",
         "  ║                                      ║",
         "  ║   pip install promptslim             ║",
-        "  ║   github.com/JING04-PRODUCER/promptslim ║",
+        "  ║   github.com/UniqueDevJing/promptslim ║",
         "  ║                                      ║",
         "  ║   ✓  Rule-based slim (no API key)   ║",
         "  ║   ✓  LLM-powered smart compression   ║",

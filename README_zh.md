@@ -119,7 +119,7 @@ promptslim compare old.txt new.txt
 
 **调用前瘦身 → 调用中追踪。** 形成完整的成本优化闭环。
 
-> 详见 [ai-cost-sentinel](https://github.com/JING04-PRODUCER/ai-cost-sentinel)
+> 详见 [ai-cost-sentinel](https://github.com/UniqueDevJing/ai-cost-sentinel)
 
 ## 项目结构
 
