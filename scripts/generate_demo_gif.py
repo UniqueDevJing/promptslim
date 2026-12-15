@@ -1,12 +1,20 @@
 """
 Generate a terminal-style demo GIF for promptslim.
 Uses Pillow — no external recording tools needed.
+
+所有数字都在生成时**实时调用 promptslim / scripts/benchmark.py 计算**，
+不再硬编码宣传数字；库不可用时显示中性提示而不是假数据。
 """
 from __future__ import annotations
 
-import textwrap
+import sys
 from pathlib import Path
+
 from PIL import Image, ImageDraw, ImageFont
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
 
 # ── Configuration ──────────────────────────────────────────
 W, H = 720, 480
@@ -81,6 +89,49 @@ def draw_output(draw, x, y, lines, color=FG, size=13):
         draw.text((x, y + i * 19), line, fill=color, font=font)
 
 
+# ── Live numbers (no hardcoded marketing figures) ───────
+DEMO_SLIM_TEXT = (
+    "I would like to kindly request that you please help me to analyze "
+    "the performance bottlenecks in this code..."
+)
+DEMO_COMPARE_A = "I would like to kindly request that you please help me to analyze this code..."
+DEMO_COMPARE_B = "Analyze this code."
+
+
+def _slim_stats(text: str):
+    """返回 (original_tokens, slimmed_tokens, chars_removed, pct) 或 None"""
+    try:
+        from promptslim import quick_slim
+    except Exception:
+        return None
+    report = quick_slim(text, "gpt-4o")
+    return (
+        report.original_tokens,
+        report.compressed_tokens,
+        len(text) - len(report.compressed),
+        report.savings_pct,
+    )
+
+
+def _token_count(text: str):
+    try:
+        from promptslim.tokenizer import count
+    except Exception:
+        return None
+    return count(text, "gpt-4o")
+
+
+def _bench_summary():
+    try:
+        import benchmark
+    except Exception:
+        return None
+    try:
+        return benchmark.run(seed=benchmark.DEFAULT_SEED, n=benchmark.DEFAULT_N)
+    except Exception:
+        return None
+
+
 # ── Scene generators ───────────────────────────────────────
 def scene_help() -> list[Image.Image]:
     """Scene: promptslim --help"""
@@ -100,6 +151,10 @@ def scene_help() -> list[Image.Image]:
         "options:",
         "  -h, --help     show this help message and exit",
         "  --version      show program's version number and exit",
+        "",
+        "slim options:",
+        "  --diff         Per-rule report: what was removed, how many tokens",
+        "  --dry-run      Analyse only, write nothing",
     ]
 
     img, draw = new_frame()
@@ -112,7 +167,7 @@ def scene_help() -> list[Image.Image]:
 def scene_slim_typing() -> list[Image.Image]:
     """Scene: typing the slim command"""
     frames = []
-    cmd = 'promptslim slim "I would like to kindly request that you please help me to analyze the performance bottlenecks in this code..."'
+    cmd = f'promptslim slim "{DEMO_SLIM_TEXT}"'
 
     # Frame 1: just the prompt, no command
     img, draw = new_frame()
@@ -133,23 +188,31 @@ def scene_slim_typing() -> list[Image.Image]:
 
 
 def scene_slim_result() -> list[Image.Image]:
-    """Scene: slim results"""
+    """Scene: slim results（数字实时计算）"""
     frames = []
     img, draw = new_frame()
-    cmd = 'promptslim slim "I would like to kindly request that you please help me..."'
+    cmd = f'promptslim slim "{DEMO_SLIM_TEXT[:60]}..."'
     draw_prompt(draw, 12, 36, cmd)
 
-    result_lines = [
-        "",
-        "  Original :   64 tokens  (364 chars)",
-        "  Slimmed  :   60 tokens  (345 chars)",
-        "  ──────────────────────────────────",
-        "  Saved    :    4 tokens  (6.3% reduction)",
-        "  Chars    :   19 chars removed",
-        "",
-        "  Slimmed text:",
-        '  "I kindly request that you please help me to analyze..."',
-    ]
+    stats = _slim_stats(DEMO_SLIM_TEXT)
+    if stats is None:
+        result_lines = [
+            "",
+            "  promptslim not importable — numbers not shown.",
+            "  Install the package, then re-run this script.",
+        ]
+    else:
+        before, after, chars_removed, pct = stats
+        result_lines = [
+            "",
+            f"  Original : {before:>4} tokens  ({len(DEMO_SLIM_TEXT)} chars)",
+            f"  Slimmed  : {after:>4} tokens",
+            "  ──────────────────────────────────",
+            f"  Saved    : {before - after:>4} tokens  ({pct}% reduction)",
+            f"  Chars    : {chars_removed:>4} chars removed",
+            "",
+            "  Protected: code / JSON / numbers / negations restored verbatim",
+        ]
     draw_output(draw, 12, 62, result_lines)
     for i, line in enumerate(result_lines):
         if "Saved" in line:
@@ -161,18 +224,22 @@ def scene_slim_result() -> list[Image.Image]:
 
 
 def scene_python_api() -> list[Image.Image]:
-    """Scene: Python API usage"""
+    """Scene: Python API usage（数字实时计算）"""
     frames = []
     img, draw = new_frame()
+
+    stats = _slim_stats(DEMO_SLIM_TEXT)
+    saved = f"Saved {stats[0] - stats[1]} tokens!" if stats else "Saved ? tokens!"
+    pct = f"Cost reduced by {stats[3]:.1f}%" if stats else "Cost reduced by ?%"
 
     py_lines = [
         "$ python",
         ">>> from promptslim import quick_slim",
         ">>> report = quick_slim(my_long_prompt)",
-        ">>> print(f\"Saved {report.tokens_saved} tokens!\")",
-        "Saved 4 tokens!",
-        ">>> print(f\"Cost reduced by {report.savings_pct:.1f}%\")",
-        "Cost reduced by 6.3%",
+        '>>> print(f"Saved {report.tokens_saved} tokens!")',
+        saved,
+        '>>> print(f"Cost reduced by {report.savings_pct:.1f}%")',
+        pct,
         ">>>",
     ]
     for i, line in enumerate(py_lines):
@@ -189,22 +256,33 @@ def scene_python_api() -> list[Image.Image]:
 
 
 def scene_compare() -> list[Image.Image]:
-    """Scene: compare command"""
+    """Scene: compare command（数字实时计算）"""
     frames = []
     img, draw = new_frame()
 
     draw_prompt(draw, 12, 36, 'promptslim compare "verbose text here" "concise text here"')
 
-    lines = [
-        "",
-        "  Text A :  64 tokens  (364 chars)",
-        "  Text B :  12 tokens  ( 58 chars)",
-        "  ──────────────────────────────────",
-        "  Delta  :  52 tokens  (81.3% fewer)",
-        "  B uses only 18.8% of A's tokens!",
-        "",
-        "  Text A is 5.3x more expensive than Text B.",
-    ]
+    ta = _token_count(DEMO_COMPARE_A)
+    tb = _token_count(DEMO_COMPARE_B)
+    if ta is None or tb is None:
+        lines = [
+            "",
+            "  promptslim not importable — numbers not shown.",
+        ]
+    else:
+        delta = ta - tb
+        pct = round(delta / ta * 100, 1) if ta else 0.0
+        ratio = round(ta / tb, 1) if tb else 0.0
+        lines = [
+            "",
+            f"  Text A : {ta:>4} tokens  ({len(DEMO_COMPARE_A)} chars)",
+            f"  Text B : {tb:>4} tokens  ({len(DEMO_COMPARE_B)} chars)",
+            "  ──────────────────────────────────",
+            f"  Delta  : {delta:>4} tokens  ({pct}% fewer)",
+            f"  B uses only {round(tb / ta * 100, 1) if ta else 0}% of A's tokens!",
+            "",
+            f"  Text A is {ratio}x more expensive than Text B.",
+        ]
     draw_output(draw, 12, 62, lines)
     for i, line in enumerate(lines):
         if "Delta" in line:
@@ -216,11 +294,22 @@ def scene_compare() -> list[Image.Image]:
 
 
 def scene_summary() -> list[Image.Image]:
-    """Scene: summary with key takeaways"""
+    """Scene: summary with key takeaways（数字来自 scripts/benchmark.py）"""
     frames = []
     img, draw = new_frame()
 
     draw_prompt(draw, 12, 36, "promptslim --summary  # Demo complete!")
+
+    bench = _bench_summary()
+    if bench is None:
+        bench_lines = [
+            "  ║   ✓  Run: python scripts/benchmark.py  ║",
+        ]
+    else:
+        bench_lines = [
+            f"  ║   ✓  Benchmark: {bench['overall_savings_pct']}% saved (seed {bench['seed']})  ║",
+            f"  ║   ✓  Retention: {bench['keyword_retention_pct']:.0f}% kw / numbers / negations  ║",
+        ]
 
     summary = [
         "",
@@ -234,7 +323,8 @@ def scene_summary() -> list[Image.Image]:
         "  ║   ✓  Rule-based slim (no API key)   ║",
         "  ║   ✓  LLM-powered smart compression   ║",
         "  ║   ✓  Python API / CLI                ║",
-        "  ║   ✓  10-80% token reduction          ║",
+        *bench_lines,
+        "  ║   ✓  Falls back if no token savings  ║",
         "  ║                                      ║",
         "  ╚══════════════════════════════════════╝",
     ]

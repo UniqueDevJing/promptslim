@@ -1,7 +1,7 @@
 [project]
 name = "promptslim"
 version = "0.4.1"
-description = "AI Prompt Slimming Toolkit — reduce token consumption at the source before every API call. 40+ Chinese & English redundancy patterns, code protection, Anthropic Prompt Caching analysis."
+description = "AI Prompt Slimming Toolkit — reduce token consumption at the source before every API call. Conservative Chinese & English redundancy patterns, protected regions (code/JSON/numbers/negations), net-benefit fallback, Anthropic Prompt Caching analysis."
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.10"
