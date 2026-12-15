@@ -199,7 +199,7 @@ Savings depend entirely on how redundant your prompts are; the range above is wh
 |---|:---:|---|
 | `tests/test_promptslim.py` | 36 | core compression, tokenizer, cache analysis, CLI, patch/unpatch |
 | `tests/test_preserve_regions.py` | 34 | protected regions, net-benefit gate, fallback behaviour |
-| Total (pytest) | **74 passed** | CI matrix: Python 3.10 / 3.11 / 3.12 |
+| Total (`pytest` run) | **74 passed** | 70 test functions expand to 74 collected cases; CI matrix: Python 3.10 / 3.11 / 3.12 |
 
 ```bash
 pip install -e ".[dev]"

@@ -206,7 +206,7 @@ Token 总量（gpt-4o，24 条样本）
 |------|:---:|------|
 | `tests/test_promptslim.py` | 36 | 核心压缩、分词计数、缓存分析、CLI、patch/unpatch |
 | `tests/test_preserve_regions.py` | 34 | 保护区、净收益闸门、回退行为 |
-| pytest 实测 | **74 passed** | CI 矩阵：Python 3.10 / 3.11 / 3.12 |
+| pytest 实测 | **74 passed** | 70 个测试函数经参数化展开为 74 项；CI 矩阵：Python 3.10 / 3.11 / 3.12 |
 
 ```bash
 pip install -e ".[dev]"
