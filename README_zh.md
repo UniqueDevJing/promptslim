@@ -1,18 +1,41 @@
-# PromptSlim 🪒
+<div align="center">
+
+# PromptSlim
 
 **AI 提示词瘦身工具包 — 在每次 API 调用前，从源头减少 Token 消耗。**
+两行 Python 代码，或对现有 OpenAI 客户端加一行补丁。
 
-[![PyPI](https://img.shields.io/badge/pip-install-blue)](https://pypi.org)
-[![Python](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/)
+[![PyPI version](https://img.shields.io/pypi/v/promptslim?style=flat-square)](https://pypi.org/project/promptslim/)
+[![Python](https://img.shields.io/pypi/pyversions/promptslim)](https://pypi.org/project/promptslim/)
+[![CI](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml/badge.svg)](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml)
+[![Tests](https://img.shields.io/badge/tests-74%20passed-brightgreen.svg)](#测试与质量)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Model](https://img.shields.io/badge/models-GPT|Claude|DeepSeek|Qwen-green)]()
-![Category](https://img.shields.io/badge/category-llm--tools%20|%20token--optimization%20|%20prompt--engineering-orange)
+[![Downloads](https://img.shields.io/pypi/dm/promptslim)](https://pypi.org/project/promptslim/)
 
-> 🎯 **Token 优化 · 成本节省 · Prompt 工程 · LLM 工具**
+Token 优化 · 成本节省 · Prompt 工程 · LLM 工具 · [English](README.md)
 
-> [English](README.md) | 📖 [掘金详解 v0.3.0](https://juejin.cn/post/7652277909156790272)
+<img src="docs/assets/pipeline.svg" alt="PromptSlim 流水线：保护区掩码、冗余剥离、保护区还原、净收益闸门，输出压缩文本或回退原文" width="1000">
 
-## 解决什么问题？
+</div>
+
+> 掘金详解：[PromptSlim v0.3.0](https://juejin.cn/post/7652277909156790272)（文章针对 v0.3.0，当前版本为 v0.4.1，新增保护区与净收益闸门）
+
+## 目录
+
+- [解决什么问题](#解决什么问题)
+- [快速开始](#快速开始)
+- [效果演示](#效果演示)
+- [工作原理](#工作原理)
+- [可复现 Benchmark](#可复现-benchmark)
+- [测试与质量](#测试与质量)
+- [Token 计数口径](#token-计数口径)
+- [冗余模式覆盖](#冗余模式覆盖)
+- [与 AI Cost Sentinel 配合](#与-ai-cost-sentinel-配合)
+- [项目结构](#项目结构)
+- [已知限制](#已知限制)
+- [路线图](#路线图)
+
+## 解决什么问题
 
 你发给 LLM 的每一个词都花钱。填充词、冗余表达、礼貌废话在悄悄消耗你的预算。
 
@@ -20,13 +43,21 @@
 
 设计上刻意保守：代码、JSON、模板占位符、引号内字符串、URL、文件路径、数字、否定词全部进入**保护区**，压缩后逐字节还原；压缩后 token 数没有变少、或保护区被破坏时，**直接回退原文**。
 
-[![PyPI version](https://img.shields.io/pypi/v/promptslim?style=flat-square)](https://pypi.org/project/promptslim/)
+| 痛点 | PromptSlim 的回答 |
+|---|---|
+| 嗯嗯啊啊、very very 这类填充词让每次调用都变贵 | 规则引擎去冗余，零 API 成本，完全离线 |
+| 压缩可能弄坏代码 / JSON / 数字 / 否定词 | 保护区先掩码为 `__PSLIM_KEEP_N__`，压缩后逐字节还原 |
+| 有时"压缩"完反而更长 | 净收益闸门：token 没下降或保护区受损就回退原文 |
+| 长对话历史撑爆上下文窗口 | 可选 LLM 语义压缩 `smart_compress` |
+| 调用前后花了多少说不清 | 每次报告 `savings_pct` / `cost_saved`，tiktoken 计数 |
 
 ## 快速开始
 
 ```bash
 pip install promptslim
 ```
+
+要求 Python >= 3.10，依赖 `tiktoken`、`httpx`、`rich`。
 
 ### Python SDK
 
@@ -52,7 +83,7 @@ response = client.chat.completions.create(model="gpt-4o", messages=[...])
 promptslim.unpatch_openai()  # 卸载，恢复原始 SDK 方法
 ```
 
-> ⚠️ **警告：本次修复之前的版本不要在生产 prompt 上启用 `patch_openai()`。**
+> **警告：本次修复之前的版本不要在生产 prompt 上启用 `patch_openai()`。**
 > 这些版本的 `unpatch_openai()` 是空操作（模块级变量没有 `global` 声明，原始函数从未被记录），卸载无效；而且规则引擎没有保护区，可能删掉实义词、数字和否定词。请先升级再启用。
 
 ### CLI
@@ -94,6 +125,45 @@ promptslim compare old.txt new.txt
 节省: 31.8% Token（22 → 15）
 ```
 
+## 工作原理
+
+| 能力 | 说明 |
+|------|------|
+| 冗余检测 | 保守的中英文冗余模式——填充词 / 修饰词 / 啰嗦句式，按词与分句边界匹配 |
+| 保护区 | 围栏/行内代码、JSON 对象与数组、`{var}` / `{{var}}` 占位符、引号内字符串、URL、文件路径、数字、否定词——压缩前替换为 `__PSLIM_KEEP_N__`，压缩后逐字节还原 |
+| 净收益闸门 | 压缩后 token 数没有减少、或保护区保留率低于阈值（`min_keep_ratio` / `PROMPTSLIM_MIN_KEEP_RATIO` / `--min-keep-ratio`，默认 100%）时回退原文 |
+| 智能压缩 | 可选的 LLM 语义压缩，在上下文溢出前压缩对话历史 |
+| Token 计数 | 基于 tiktoken；**仅 OpenAI 模型为原生精确编码**，Claude / DeepSeek / Qwen 为近似估算 |
+| 缓存分析 | 估算 Anthropic Prompt Caching 命中率 |
+| OpenAI 补丁 | `patch_openai()` / `unpatch_openai()` 在请求发出前改写 messages |
+
+```mermaid
+flowchart LR
+    subgraph Entry["接入方式"]
+        S["Python SDK<br/>quick_slim()"]
+        P["patch_openai()<br/>拦截 OpenAI SDK"]
+        C["CLI<br/>promptslim slim / smart / count"]
+    end
+
+    subgraph Core["promptslim 核心模块"]
+        CP["compressor.py<br/>保护区 + 冗余模式 + 净收益闸门"]
+        LC["smart_compress<br/>LLM 语义压缩（可选）"]
+        TK["tokenizer.py<br/>多模型 tiktoken 计数"]
+        CA["cache.py<br/>Anthropic Prompt Caching 分析"]
+    end
+
+    S --> CP
+    P --> CP
+    C --> CP
+    C --> LC
+    C --> TK
+    C --> CA
+    CP -->|"token 下降且保护区完好"| OUT["压缩后 Prompt"]
+    CP -->|"否则"| ORIG["原文返回"]
+    OUT --> API["LLM API"]
+    ORIG --> API
+```
+
 ## 可复现 Benchmark
 
 ```bash
@@ -113,23 +183,42 @@ python scripts/benchmark.py --json
 | 代码保留率 | 100% |
 | 回退原文的样本 | 2 / 24 |
 
+```
+Token 总量（gpt-4o，24 条样本）
+
+压缩前  ████████████████████████████████████████  1589
+压缩后  █████████████████████████████████████      1455   -8.4%
+
+单样本节省率分布（最小 0% / 平均 11.2% / 最大 35.3%）
+
+0%      ███████████████████  （回退 / 本就精炼）
+~10%    ██████████████████
+~20%    ███████████
+~30%+   ██████
+```
+
 节省比例完全取决于 prompt 本身有多冗余，上表是这份内置语料的结果，**不是对你流量的承诺**。
 保留率用独立于本库保护区逻辑的正则重新提取后比对，不复用库内部实现。
 
-## 功能
+## 测试与质量
 
-| 功能 | 描述 |
-|------|------|
-| 🔍 **冗余检测** | 保守的中英文冗余模式——填充词/修饰词/啰嗦句式，按词与分句边界匹配 |
-| 🛡️ **保护区** | 围栏/行内代码、JSON 对象与数组、`{var}`/`{{var}}`、引号内字符串、URL、文件路径、数字、否定词，压缩前掩码、压缩后逐字节还原 |
-| 🚦 **净收益闸门** | 压缩后 token 数没有减少、或保护区保留率低于阈值（默认 100%，可配置）时回退原文 |
-| 📝 **智能压缩** | LLM 语义压缩对话历史，防止上下文溢出 |
-| 📊 **对比报告** | 瘦身前后的 Token 数、费用、节省比例一目了然；`--diff` 输出逐条规则命中 |
-| 🎯 **多模型分词** | 基于 tiktoken；**仅 OpenAI 模型为原生精确编码**，Claude / DeepSeek / Qwen 为近似估算 |
-| 🔧 **Python SDK** | 一行：`from promptslim import quick_slim` |
-| ⚡ **OpenAI 集成** | 零代码：`promptslim.patch_openai()` / `unpatch_openai()` 成对生效 |
-| 🌐 **双语支持** | 中英文文本均可处理 |
-| ⚡ **Anthropic 缓存分析** | 分析 Prompt Caching 节省潜力，缓存命中再省 90% |
+| 套件 | 用例数 | 覆盖重点 |
+|------|:---:|------|
+| `tests/test_promptslim.py` | 36 | 核心压缩、分词计数、缓存分析、CLI、patch/unpatch |
+| `tests/test_preserve_regions.py` | 34 | 保护区、净收益闸门、回退行为 |
+| pytest 实测 | **74 passed** | CI 矩阵：Python 3.10 / 3.11 / 3.12 |
+
+```bash
+pip install -e ".[dev]"
+python -m pytest tests/ -v
+```
+
+## Token 计数口径
+
+- `count(text, model)` 只统计**内容 token**，不含消息结构开销。
+- `count_message()` / `count_messages()` 计入 Chat 格式开销：每条消息 +3 token（role/分隔符），整轮对话 +3 token 回复引导。这是 OpenAI 公开口径，对其它厂商**仅为估算**。
+- 只有 OpenAI 系模型使用其原生 BPE（gpt-4o/o1/o3 → `o200k_base`，gpt-4/gpt-3.5 → `cl100k_base`）；Claude / DeepSeek / Qwen 没有可离线使用的公开分词器，统一用 `cl100k_base` **近似，不是精确计数**。可用 `promptslim.tokenizer.is_native(model)` 判断。
+- 离线：tiktoken 首次加载会联网下载 BPE。把缓存目录指向 `TIKTOKEN_CACHE_DIR` 即可完全离线；设置 `PROMPTSLIM_OFFLINE=1` 时，编码器不可用会回退到字符估算且不再重试下载。
 
 ## 冗余模式覆盖
 
@@ -143,16 +232,19 @@ python scripts/benchmark.py --json
 | 礼貌废话 | `希望对你有所帮助, 如有问题请随时联系` |
 | 重复标点 | `！！→！`, `？？→？`（不再折叠重复汉字） |
 
-## Token 计数口径
-
-- `count(text, model)` 只统计**内容 token**，不含消息结构开销。
-- `count_message()` / `count_messages()` 计入 Chat 格式开销：每条消息 +3 token（role/分隔符），整轮对话 +3 token 回复引导。这是 OpenAI 公开口径，对其它厂商**仅为估算**。
-- 只有 OpenAI 系模型使用其原生 BPE（gpt-4o/o1/o3 → `o200k_base`，gpt-4/gpt-3.5 → `cl100k_base`）；Claude / DeepSeek / Qwen 没有可离线使用的公开分词器，统一用 `cl100k_base` **近似，不是精确计数**。可用 `promptslim.tokenizer.is_native(model)` 判断。
-- 离线：tiktoken 首次加载会联网下载 BPE。把缓存目录指向 `TIKTOKEN_CACHE_DIR` 即可完全离线；设置 `PROMPTSLIM_OFFLINE=1` 时，编码器不可用会回退到字符估算且不再重试下载。
-
 ## 与 AI Cost Sentinel 配合
 
 **调用前瘦身 → 调用中追踪。** 形成完整的成本优化闭环。
+
+```mermaid
+flowchart LR
+    A["Prompt<br/>（含冗余）"] --> B["PromptSlim<br/>quick_slim / patch_openai"]
+    B -->|"压缩后 prompt"| C["AI Cost Sentinel<br/>:8000 代理"]
+    C -->|"转发"| D["上游 LLM API"]
+    D -->|"usage"| C
+    C --> E["SQLite<br/>调用与费用"]
+    E --> F["仪表盘 / 预算告警"]
+```
 
 > 详见 [ai-cost-sentinel](https://github.com/UniqueDevJing/ai-cost-sentinel)
 
@@ -171,12 +263,21 @@ promptslim/
 ├── scripts/
 │   ├── benchmark.py           # 可复现基准（固定种子 + 内置语料）
 │   └── generate_demo_gif.py
-├── tests/
-│   ├── test_promptslim.py
-│   └── test_preserve_regions.py
+├── tests/                     # 74 个用例（核心 + 保护区）
+├── docs/assets/pipeline.svg   # README 动效流水线图
+├── demo.gif / demo-new.png    # CLI 演示
 ├── pyproject.toml
-└── README.md
+└── README.md / README_zh.md
 ```
+
+## 已知限制
+
+- 规则引擎只做安全删除（填充词、冗余表达），不会改写你的写作风格。
+- 保护区内容逐字节还原，但保护区**周围**的文字仍会被编辑——对生产流量启用 `patch_openai()` 前请先看 `--diff` 输出。
+- 不适用于法律/合同文本——那里的"冗余"往往是刻意的强调。
+- `smart_compress` 依赖 LLM 质量；先用免费的离线 `quick_slim`。
+- 非 OpenAI 模型的 Token 数为近似值（见上文）。
+- 目前仅支持 OpenAI 兼容接口。
 
 ## 路线图
 
