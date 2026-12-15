@@ -1,5 +1,32 @@
 # Changelog
 
+## [Unreleased] — fix/preserve-regions
+
+### Fixed
+- **Semantic damage**: content words, numbers and negations are no longer deleted
+  (`捕获异常` / `100以上` / `三个参数` / `not very good` / `the word 'like'` all survive).
+- Protected regions: fenced & inline code, JSON objects/arrays, `{var}` / `{{var}}`,
+  quoted strings, URLs, file paths, numbers and negations are masked before
+  compression and restored verbatim.
+- Chinese rules now match on word / clause boundaries instead of deleting single
+  characters; entries that change meaning (`异常`, `以上`, `个`, `like/right/so/okay/well`,
+  duplicated-character folding) were removed.
+- `looks_like_code()` is now evaluated per fenced block / paragraph, so a Chinese
+  prompt containing code is no longer left unprotected.
+- `unpatch_openai()` is no longer a no-op (missing `global` declarations for the
+  sync and async paths); patch/unpatch now work as a pair.
+- Net-benefit gate: falls back to the original text when the token count does not
+  drop, or when the protected-region retention ratio is below the threshold
+  (`min_keep_ratio` / `PROMPTSLIM_MIN_KEEP_RATIO` / `--min-keep-ratio`).
+- Token counting: no longer claims to be exact for Claude / DeepSeek / Qwen;
+  `TIKTOKEN_CACHE_DIR` offline use and `PROMPTSLIM_OFFLINE=1` fallback documented;
+  `count_message()` / `count_messages()` account for role/separator overhead.
+
+### Added
+- `promptslim slim --diff` / `--dry-run` (per-rule report) and `smart --dry-run`.
+- `scripts/benchmark.py`: reproducible benchmark (fixed seed, built-in corpus).
+- README / demo GIF numbers now come from the benchmark instead of hardcoded figures.
+
 ## [0.4.1] - 2026-06-25
 
 ### Fixed

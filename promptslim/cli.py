@@ -26,6 +26,10 @@ def _build_parser():
     s.add_argument("-m", "--model", default="gpt-4o", help="模型名称（默认 gpt-4o）")
     s.add_argument("-o", "--output", help="输出文件路径")
     s.add_argument("--json", action="store_true", help="JSON 格式输出")
+    s.add_argument("--diff", action="store_true", help="输出逐条规则命中报告（删了哪段 / 删了多少 token）")
+    s.add_argument("--dry-run", action="store_true", help="只分析不落盘（不写 --output 文件）")
+    s.add_argument("--min-keep-ratio", type=float, default=None,
+                   help="保护区保留率低于该阈值时回退原文（0~1，默认 1.0 即任何保护区被破坏都回退）")
 
     sm = sub.add_parser("smart", help="调用 LLM 智能压缩（需 API Key）")
     sm.add_argument("input", help="文本内容 / 文件路径（用 file: 前缀）")
@@ -35,6 +39,7 @@ def _build_parser():
     sm.add_argument("--api-key", help="API 密钥")
     sm.add_argument("-o", "--output", help="输出文件路径")
     sm.add_argument("--json", action="store_true", help="JSON 格式输出")
+    sm.add_argument("--dry-run", action="store_true", help="只做规则压缩预览，不调用 LLM、不写文件")
 
     cm = sub.add_parser("compare", help="对比两个文本的 Token 差异")
     cm.add_argument("a", help="原始文本 / 文件路径")
@@ -91,24 +96,68 @@ def cmd_count(args):
 
 
 def cmd_slim(args):
-    from .compressor import quick_slim
+    from .compressor import compress
 
     text = _read_input(args.input)
-    report = quick_slim(text, args.model)
+    result = compress(text, model=args.model, min_keep_ratio=args.min_keep_ratio)
 
-    if args.output:
-        Path(args.output).write_text(report.compressed, encoding="utf-8")
+    if args.output and not args.dry_run:
+        Path(args.output).write_text(result.compressed, encoding="utf-8")
 
     if args.json:
-        print(json.dumps(report.to_dict(), ensure_ascii=False))
-    else:
-        _print_report(report)
+        print(json.dumps(result.to_dict(), ensure_ascii=False))
+        return
+
+    from .compressor import CompressReport
+
+    report = CompressReport(original=text, compressed=result.compressed, model=args.model,
+                            metadata={"fallback": result.fallback, "reason": result.reason})
+    _print_report(report)
+    if result.fallback:
+        print(f"[yellow]已回退原文：{result.reason}[/]")
+    if args.diff or args.dry_run:
+        _print_diff(result)
+
+
+def _print_diff(result):
+    """逐条规则命中报告：哪条规则删了哪段、删了多少 token"""
+    from rich.console import Console
+    from rich.table import Table
+
+    c = Console()
+    t = Table(title="规则命中报告（--diff）")
+    t.add_column("规则", style="cyan")
+    t.add_column("命中", justify="right")
+    t.add_column("删除 Token", justify="right", style="yellow")
+    t.add_column("删除内容（节选）", style="dim", overflow="fold")
+    for hit in result.hits:
+        snippet = " | ".join(repr(s)[:60] for s in hit.removed) or "-"
+        t.add_row(hit.rule, str(hit.count), str(hit.tokens_removed), snippet)
+    c.print(t)
+
+    kinds: dict[str, int] = {}
+    for r in result.regions:
+        kinds[r.kind] = kinds.get(r.kind, 0) + 1
+    summary = "、".join(f"{k}×{v}" for k, v in sorted(kinds.items())) or "无"
+    c.print(f"[green]保护区[/]：{summary}（保留率 {result.preserved_ratio}）")
+    if result.fallback:
+        c.print(f"[yellow]回退原文[/]：{result.reason}")
 
 
 def cmd_smart(args):
-    from .compressor import CompressReport, smart_compress
+    from .compressor import CompressReport, compress, smart_compress
 
     text = _read_input(args.input)
+
+    if args.dry_run:
+        result = compress(text, model=args.model)
+        if args.json:
+            print(json.dumps(result.to_dict(), ensure_ascii=False))
+        else:
+            print("[yellow]dry-run：未调用 LLM，仅展示规则压缩预览[/]")
+            _print_diff(result)
+        return
+
     compressed = smart_compress(text, args.model, args.max_tokens,
                                 base_url=args.base_url, api_key=args.api_key)
     report = CompressReport(original=text, compressed=compressed, model=args.model)

@@ -21,8 +21,11 @@ def patch_openai(aggressive: bool = False):
     # 之后所有调用自动压缩
     client = OpenAI()
     client.chat.completions.create(model="gpt-4o", messages=[...])
+
+    注意：0.4.1 及更早版本的 unpatch_openai() 是空操作（缺少 global 声明），
+    卸载无效。升级前请不要在生产 prompt 上启用 patch_openai()。
     """
-    global _patched
+    global _patched, _original_create, _original_async_create
     if _patched:
         return
 
@@ -50,10 +53,10 @@ def patch_openai(aggressive: bool = False):
         _original_create = Completions.create
 
         @functools.wraps(_original_create)
-        def _patched_create(self, **kwargs):
+        def _patched_create(self, *args, **kwargs):
             if "messages" in kwargs:
                 kwargs["messages"] = _compress_messages(kwargs["messages"])
-            return _original_create(self, **kwargs)
+            return _original_create(self, *args, **kwargs)
 
         Completions.create = _patched_create
     except ImportError:
@@ -65,10 +68,10 @@ def patch_openai(aggressive: bool = False):
         _original_async_create = AsyncCompletions.create
 
         @functools.wraps(_original_async_create)
-        async def _patched_async_create(self, **kwargs):
+        async def _patched_async_create(self, *args, **kwargs):
             if "messages" in kwargs:
                 kwargs["messages"] = _compress_messages(kwargs["messages"])
-            return await _original_async_create(self, **kwargs)
+            return await _original_async_create(self, *args, **kwargs)
 
         AsyncCompletions.create = _patched_async_create
     except ImportError:
@@ -80,7 +83,7 @@ def patch_openai(aggressive: bool = False):
 
 def unpatch_openai():
     """卸载 monkey-patch，恢复原始行为"""
-    global _patched
+    global _patched, _original_create, _original_async_create
     if not _patched:
         return
 
@@ -100,5 +103,7 @@ def unpatch_openai():
     except ImportError:
         pass
 
+    _original_create = None
+    _original_async_create = None
     _patched = False
     logger.info("PromptSlim patch 已卸载")

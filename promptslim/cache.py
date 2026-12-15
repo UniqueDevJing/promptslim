@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .tokenizer import cost, count
+from .tokenizer import cost, count_message
 
 CACHE_WRITE_MULT = 1.25
 CACHE_READ_MULT = 0.10
@@ -84,8 +84,8 @@ def analyze(messages: list[dict], model: str = "claude-opus-4-7") -> CacheReport
     bps = 0
     for i, msg in enumerate(messages):
         role = msg.get("role", "user")
-        content = msg.get("content", "")
-        tokens = count(content, model)
+        # 每条消息按 count_message 口径计数（含 role/分隔符开销，见 tokenizer 模块说明）
+        tokens = count_message(msg, model)
         total += tokens
         can_cache = False
         reason = ""

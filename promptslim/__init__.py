@@ -6,6 +6,25 @@ PromptSlim — AI 提示词瘦身工具包
 __version__ = "0.4.1"
 
 from .cache import CacheReport, analyze  # noqa: F401
-from .compressor import CompressReport, quick_slim, smart_compress, strip_text  # noqa: F401
+from .compressor import (  # noqa: F401
+    CompressReport,
+    SlimResult,
+    compress,
+    looks_like_code,
+    protect_regions,
+    quick_slim,
+    restore_regions,
+    smart_compress,
+    strip_text,
+)
 from .patch import patch_openai, unpatch_openai  # noqa: F401
-from .tokenizer import COST, cost, count, count_batch, est_zh  # noqa: F401
+from .tokenizer import (  # noqa: F401
+    COST,
+    cost,
+    count,
+    count_batch,
+    count_message,
+    count_messages,
+    est_zh,
+    is_native,
+)

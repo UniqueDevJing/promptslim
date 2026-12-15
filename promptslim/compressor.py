@@ -1,4 +1,12 @@
-"""文本压缩器 — 40+ 中英文冗余检测模式 + LLM 深度压缩"""
+"""文本压缩器 — 结构化保护区 + 中英文冗余检测 + LLM 深度压缩
+
+安全模型（v0.4.2 起）：
+1. **保护区**：压缩前把不可压缩内容替换成占位符，压缩后原样还原。
+   保护区包括：围栏代码块、行内代码、JSON 对象/数组、`{var}` / `{{var}}` 模板占位符、
+   引号内字符串、URL、文件路径、数字、否定词（不/没/无/非/未/别 + not/no/never/without）。
+2. **词边界**：中文规则不再用字符类逐字删除，只在词/分句边界上删除。
+3. **净收益闸门**：压缩后 token 数没有变少、或保护区保留率低于阈值时，直接回退原文。
+"""
 
 from __future__ import annotations
 
@@ -14,19 +22,195 @@ from .tokenizer import cost, count
 logger = logging.getLogger(__name__)
 
 # ═══════════════════════════════════════════════════
-# 代码检测
+# 代码检测（分段判断）
 # ═══════════════════════════════════════════════════
 _CODE_SIGNS = [
     re.compile(r"^\s*(def |class |import |from |return |func |var |let |const )", re.M),
     re.compile(r"[{}\[\]]"),
     re.compile(r"->\s*\w"),
 ]
+_FENCE = re.compile(r"```[\s\S]*?```|~~~[\s\S]*?~~~")
+
+
+def _segment_looks_like_code(seg: str) -> bool:
+    """判断单个片段（不含围栏块）是否像代码"""
+    if not seg.strip():
+        return False
+    zh = sum(1 for c in seg if "\u4e00" <= c <= "\u9fff")
+    # 片段内部仍然按中英文比例判断，但不会因为"整段中文多"而放弃其它片段的保护
+    if len(seg) > 0 and zh / len(seg) > 0.3:
+        return False
+    lines = seg.strip().split("\n")
+    if len(lines) < 2:
+        return False
+    code_lines = sum(1 for line in lines if any(p.search(line) for p in _CODE_SIGNS))
+    if code_lines / len(lines) > 0.5:
+        return True
+    non_empty = [line for line in lines if line.strip()]
+    if len(non_empty) >= 3:
+        indented = sum(1 for line in non_empty if line.startswith(("    ", "\t")))
+        if indented / len(non_empty) > 0.4:
+            return True
+    return False
+
+
+def looks_like_code(text: str) -> bool:
+    """分段判断：任何一个围栏块或段落像代码即返回 True。
+
+    旧实现是整段判断，且中文占比 >30% 直接放弃保护，导致「中文说明 + 代码块」
+    的 prompt 完全不受保护。现在逐个围栏块 / 段落判断。
+    """
+    if not text or not text.strip():
+        return False
+    if _FENCE.search(text):
+        return True
+    # 逐段落判断（空行分段）
+    return any(_segment_looks_like_code(para) for para in re.split(r"\n\s*\n", text))
+
+
+# ═══════════════════════════════════════════════════
+# 保护区
+# ═══════════════════════════════════════════════════
+PLACEHOLDER_FMT = "__PSLIM_KEEP_{i}__"
+_PLACEHOLDER_RE = re.compile(r"__PSLIM_KEEP_(\d+)__")
+_MAX_JSON_SPAN = 4000
+
+_ZH_NEG_CHARS = "不|没|无|非(?!常)|未|别"
+_EN_NEG_WORDS = (
+    r"not|no|never|without|neither|nor|none|nobody|nothing|nowhere|cannot"
+    r"|can't|won't|don't|doesn't|didn't|isn't|aren't|wasn't|weren't"
+    r"|shouldn't|wouldn't|couldn't|mustn't|haven't|hasn't|hadn't"
+)
+
+# 顺序即优先级：先匹配的保护区不会被后匹配的覆盖
+_REGION_PATTERNS: list[tuple[str, re.Pattern]] = [
+    ("fenced_code", re.compile(r"```[\s\S]*?```|~~~[\s\S]*?~~~")),
+    ("inline_code", re.compile(r"`[^`\n]+`")),
+    ("url", re.compile(r"(?:https?|ftp)://[^\s<>\"'`]+|www\.[^\s<>\"'`]+")),
+    ("json", re.compile(r"@@JSON@@")),  # 占位，实际由 _find_balanced 扫描
+    ("template", re.compile(r"\{\{?[^{}\n]{1,80}\}?\}")),
+    (
+        "file_path",
+        re.compile(
+            r"[A-Za-z]:[\\/][\w.\-]+(?:[\\/][\w.\-]+)*"
+            r"|(?<![\w/])\.{0,2}/[\w.\-]+(?:/[\w.\-]+)*"
+            r"|\b[\w.\-]+(?:/[\w.\-]+)+\b"
+        ),
+    ),
+    (
+        "quoted",
+        re.compile(
+            r"\"[^\"\n]{0,300}\""
+            r"|“[^”\n]{0,300}”"
+            r"|‘[^’\n]{0,300}’"
+            r"|「[^」\n]{0,300}」"
+            r"|(?<![\w\\])'[^'\n]{1,300}'(?![\w])"
+        ),
+    ),
+    ("number", re.compile(r"\d+(?:[.,:]\d+)*%?")),
+    ("negation", re.compile(rf"{_ZH_NEG_CHARS}|\b(?:{_EN_NEG_WORDS})\b", re.IGNORECASE)),
+]
+
+
+def _find_balanced(text: str) -> list[tuple[int, int]]:
+    """扫描平衡的 {...} / [...] 片段（JSON 对象/数组、模板占位符）"""
+    spans: list[tuple[int, int]] = []
+    pairs = {"{": "}", "[": "]"}
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch not in pairs:
+            i += 1
+            continue
+        depth = 0
+        j = i
+        while j < n and j - i <= _MAX_JSON_SPAN:
+            c = text[j]
+            if c in pairs:
+                depth += 1
+            elif c in "}]":
+                depth -= 1
+                if depth == 0:
+                    if j - i >= 2:
+                        spans.append((i, j + 1))
+                    break
+            j += 1
+        i += 1
+    return spans
+
+
+@dataclass
+class Region:
+    kind: str
+    text: str
+    placeholder: str
+    prefix: str = "__PSLIM_KEEP_"
+
+
+def _pick_prefix(text: str) -> str:
+    """避免原文本身已含占位符时发生还原冲突"""
+    prefix = "__PSLIM_KEEP_"
+    while re.search(re.escape(prefix) + r"\d+__", text):
+        prefix += "X"
+    return prefix
+
+
+def protect_regions(text: str) -> tuple[str, list[Region]]:
+    """把不可压缩内容替换成占位符，返回 (掩码文本, 保护区列表)"""
+    if not text:
+        return text, []
+    prefix = _pick_prefix(text)
+    spans: list[tuple[int, int, str]] = []
+
+    def claim(start: int, end: int, kind: str) -> None:
+        for s, e, _ in spans:
+            if start < e and s < end:  # 与更高优先级保护区重叠
+                return
+        spans.append((start, end, kind))
+
+    json_spans = _find_balanced(text)
+    for kind, pattern in _REGION_PATTERNS:
+        if kind == "json":
+            for s, e in json_spans:
+                claim(s, e, "json")
+            continue
+        for m in pattern.finditer(text):
+            claim(m.start(), m.end(), kind)
+
+    spans.sort()
+    out: list[str] = []
+    regions: list[Region] = []
+    last = 0
+    for idx, (s, e, kind) in enumerate(spans):
+        ph = f"{prefix}{idx}__"
+        out.append(text[last:s])
+        out.append(ph)
+        regions.append(Region(kind=kind, text=text[s:e], placeholder=ph, prefix=prefix))
+        last = e
+    out.append(text[last:])
+    return "".join(out), regions
+
+
+def restore_regions(masked: str, regions: list[Region]) -> str:
+    """把占位符还原成原始保护区内容"""
+    if not regions:
+        return masked
+    pattern = re.compile(re.escape(regions[0].prefix) + r"(\d+)__")
+
+    def _sub(m: re.Match) -> str:
+        idx = int(m.group(1))
+        return regions[idx].text if idx < len(regions) else m.group(0)
+
+    return pattern.sub(_sub, masked)
+
 
 # ═══════════════════════════════════════════════════
 # 英文冗余模式
 # ═══════════════════════════════════════════════════
+# 注意：like / right / so / okay / well 会改变句意（如 "the word 'like'"），已移除
 _FILLERS_EN = re.compile(
-    r'\b(um|uh|hmm|er|ah|eh|like|basically|literally|actually|you\s+know|i\s+mean|right|okay|so|well)\b[,\s]*',
+    r'\b(um|uh|hmm|er|ah|eh|basically|literally|actually|you\s+know|i\s+mean)\b[,\s]*',
     re.IGNORECASE,
 )
 _MODIFIERS_EN = re.compile(
@@ -63,98 +247,254 @@ _VERBOSE_EN = [
     (re.compile(r'\ball things considered\b', re.IGNORECASE), ''),
     (re.compile(r'\bat the end of the day\b', re.IGNORECASE), 'ultimately'),
     (re.compile(r'\bwhen all is said and done\b', re.IGNORECASE), ''),
-    (re.compile(r'\bwithout a doubt\b', re.IGNORECASE), ''),
 ]
 
 # ═══════════════════════════════════════════════════
-# 中文冗余模式
+# 中文冗余模式（词/分句边界匹配，不再逐字删除）
 # ═══════════════════════════════════════════════════
-_FILLERS_ZH = re.compile(r'[嗯啊哦呃呢吧呀嘛呐哈呵嘿哼]，?')
-_MODIFIERS_ZH = re.compile(r'(非常|特别|极其|十分|超级|相当|格外|异常|无比|万分|极度)+')
+_CJK = r"\u4e00-\u9fff"
+# 独立语气词：前面不能是汉字（避免删掉「好啊」「你呢」里的字）
+_ZH_INTERJ = r"嗯|啊|哦|噢|呃|哼|嘿|呵|哈|呐|唔"
+# 句末语气词：必须位于分句末尾（后面是标点/空白/结尾），且前面是汉字
+_ZH_FINAL = r"呀|啦|嘛|吧|呐"
+_FILLERS_ZH = re.compile(
+    rf"(?<![{_CJK}])(?:{_ZH_INTERJ})+[,，、]?"
+    rf"|(?<=[{_CJK}])(?:{_ZH_FINAL})(?=[，。！？、；：,.!?;:\s]|$)"
+)
+# 「异常」「无比」会改变语义（异常=exception/异常情况），已移除；
+# 「十分」后接「钟」（十分钟）、「相当」后接「于」（相当于）、「特别」后接「是」时保留
+_MODIFIERS_ZH = re.compile(
+    r"(?:非常|特别(?!是)|极其|十分(?!钟)|超级|相当(?!于)|格外|万分|极度)+"
+)
 _POLITE_ZH = re.compile(
     r'(希望对你有所帮助[。！]?|感谢你的阅读[。！]?|谢谢你的关注[。！]?'
     r'|如果[你有]?任何问题[，,]请[随时]?联系[我我们][。！]?'
     r'|希望以上[内容信息]?对[你有]?所帮助[。！]?'
-    r'|以上[就是是]?[我对关于].*?的[一些]?(回答|解答|回复|想法|建议|分析)[。！]?'
+    r'|以上[就是是]?[我对关于][^。！？\n]{0,20}的[一些]?(回答|解答|回复|想法|建议|分析)[。！]?'
     r'|欢迎[大家]?[提出]?([宝贵]?意见|指正|交流|讨论)[。！]?'
-    r'|希望能够?帮到[你您][。！]?'
-    r'|以上[。！]?)'
+    r'|希望能够?帮到[你您][。！]?)'
 )
-_MARKER_ZH = re.compile(r'[那个][啥么]?[,，]?')
-_DUP_CHAR_ZH = re.compile(r'([，。！？；：""''【】（）《》—…\u4e00-\u9fff])\1{1,}')
-_REPEAT_SENT = re.compile(r'(.{10,})\1{1,}')
+# 「那个」只在明确的填充用法下删除：位于分句开头，且后接「啥/么」、逗号或人称代词。
+# 这样「三个参数」「那个人」不会被破坏。
+_MARKER_ZH = re.compile(rf"(?<![{_CJK}])那个(?:[啥么][,，]?|[,，]|(?=[我你他她它咱您]))")
+# 只折叠重复标点；不再折叠重复汉字（妈妈/看看/刚刚 会被破坏）
+_DUP_PUNCT_ZH = re.compile(r"([，。！？；：、])\1+")
 
 # 基础清理
 _BLANK = re.compile(r"\n{3,}")
-_SPACE = re.compile(r" {2,}")
-_DUP_PUNCT = re.compile(r"([！!？?。.，,])\1+")
+# 只压缩行内多余空格，行首缩进（4 空格 / Tab）必须保留
+_SPACE = re.compile(r"(?<=\S) {2,}")
+_DUP_PUNCT = re.compile(r"([！!？?。,，])\1+")
+_REPEAT_SENT = re.compile(r"(.{10,})\1{1,}")
+
+# 否定词上下文守卫：否定词前后不删除修饰词（"not very good" ≠ "not good"）
+_RAW_NEG_TAIL = re.compile(r"(?:\bnot|\bno|\bnever|\bwithout|\bhardly|\bbarely|\bn't)\s*$", re.IGNORECASE)
+_RAW_NEG_HEAD = re.compile(r"^\s*(?:\bnot\b|\bno\b|\bnever\b|\bwithout\b)", re.IGNORECASE)
 
 
-def looks_like_code(text: str) -> bool:
-    if not text.strip():
-        return False
-    zh = sum(1 for c in text if "\u4e00" <= c <= "\u9fff")
-    if len(text) > 0 and zh / len(text) > 0.3:
-        return False
-    lines = text.strip().split("\n")
-    if len(lines) < 2:
-        return False
-    code_lines = sum(1 for line in lines if any(p.search(line) for p in _CODE_SIGNS))
-    if code_lines / len(lines) > 0.5:
+def _ends_with_negation(prefix: str, neg_placeholders: set[str]) -> bool:
+    tail = prefix[-40:]
+    if _RAW_NEG_TAIL.search(tail):
         return True
-    non_empty = [line for line in lines if line.strip()]
-    if len(non_empty) >= 3:
-        indented = sum(1 for line in non_empty if line.startswith(("    ", "\t")))
-        if indented / len(non_empty) > 0.4:
-            return True
-    return False
+    stripped = tail.rstrip()
+    return any(stripped.endswith(p) for p in neg_placeholders)
 
 
-def strip_text(text: str) -> str:
-    """应用 40+ 中英文冗余检测模式，在保留语义的前提下精简文本"""
-    if not text or looks_like_code(text):
-        return text
+def _starts_with_negation(rest: str, neg_placeholders: set[str]) -> bool:
+    if _RAW_NEG_HEAD.match(rest):
+        return True
+    stripped = rest.lstrip()
+    return any(stripped.startswith(p) for p in neg_placeholders)
 
-    result = text
+
+# ═══════════════════════════════════════════════════
+# 压缩结果
+# ═══════════════════════════════════════════════════
+def _default_min_keep_ratio() -> float:
+    raw = os.getenv("PROMPTSLIM_MIN_KEEP_RATIO", "")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 1.0
+    return min(max(value, 0.0), 1.0)
+
+
+DEFAULT_MIN_KEEP_RATIO = _default_min_keep_ratio()
+
+
+@dataclass
+class RuleHit:
+    """单条规则的命中记录（用于 --diff / --dry-run 报告）"""
+    rule: str
+    count: int = 0
+    removed: list[str] = field(default_factory=list)
+    tokens_removed: int = 0
+
+    def to_dict(self) -> dict:
+        return {
+            "rule": self.rule,
+            "count": self.count,
+            "removed": self.removed,
+            "tokens_removed": self.tokens_removed,
+        }
+
+
+@dataclass
+class SlimResult:
+    original: str
+    compressed: str
+    model: str = "gpt-4o"
+    regions: list[Region] = field(default_factory=list)
+    hits: list[RuleHit] = field(default_factory=list)
+    preserved_ratio: float = 1.0
+    tokens_before: int = 0
+    tokens_after: int = 0
+    fallback: bool = False
+    reason: str = ""
+
+    @property
+    def tokens_saved(self) -> int:
+        return self.tokens_before - self.tokens_after
+
+    def to_dict(self) -> dict:
+        return {
+            "original_tokens": self.tokens_before,
+            "compressed_tokens": self.tokens_after,
+            "tokens_saved": self.tokens_saved,
+            "protected_regions": len(self.regions),
+            "preserved_ratio": self.preserved_ratio,
+            "fallback": self.fallback,
+            "reason": self.reason,
+            "rules": [h.to_dict() for h in self.hits],
+        }
+
+
+def _apply_rules(masked: str, neg_placeholders: set[str], model: str) -> tuple[str, list[RuleHit]]:
+    hits: list[RuleHit] = []
+
+    def record(rule: str, before: str, after: str, snippets: list[str]) -> None:
+        if before == after:
+            return
+        hit = RuleHit(rule=rule, count=len(snippets), removed=snippets[:5])
+        hit.tokens_removed = max(count(before, model) - count(after, model), 0)
+        hits.append(hit)
+
+    def sub_with_guards(rule: str, pattern: re.Pattern, replacement: str) -> None:
+        nonlocal masked
+        before = masked
+        snippets: list[str] = []
+
+        def _repl(m: re.Match) -> str:
+            snippets.append(m.group(0))
+            if _ends_with_negation(m.string[:m.start()], neg_placeholders):
+                return m.group(0)
+            if _starts_with_negation(m.string[m.end():], neg_placeholders):
+                return m.group(0)
+            return replacement
+
+        masked = pattern.sub(_repl, masked)
+        record(rule, before, masked, snippets)
 
     # --- 英文模式 ---
-    result = _FILLERS_EN.sub('', result)
-    result = _MODIFIERS_EN.sub('', result)
+    sub_with_guards("en_filler", _FILLERS_EN, "")
+    sub_with_guards("en_modifier", _MODIFIERS_EN, "")
     for pattern, replacement in _VERBOSE_EN:
-        result = pattern.sub(replacement, result)
+        sub_with_guards("en_verbose", pattern, replacement)
 
     # --- 中文模式 ---
-    result = _FILLERS_ZH.sub('', result)
-    result = _MODIFIERS_ZH.sub('', result)
-    result = _POLITE_ZH.sub('', result)
-    result = _MARKER_ZH.sub('', result)
+    sub_with_guards("zh_filler", _FILLERS_ZH, "")
+    sub_with_guards("zh_modifier", _MODIFIERS_ZH, "")
+    sub_with_guards("zh_polite", _POLITE_ZH, "")
+    sub_with_guards("zh_marker", _MARKER_ZH, "")
 
     # --- 通用清理 ---
-    # 重复行去重
-    seen = set()
-    lines = []
-    for line in result.split("\n"):
+    before = masked
+    seen: set[str] = set()
+    lines: list[str] = []
+    dropped: list[str] = []
+    for line in masked.split("\n"):
         s = line.strip()
-        if s and s not in seen:
+        if s and s in seen:
+            dropped.append(line)
+            continue
+        if s:
             seen.add(s)
-            lines.append(line)
-        elif not s:
-            lines.append(line)
-    result = "\n".join(lines)
+        lines.append(line)
+    masked = "\n".join(lines)
+    record("dup_line", before, masked, dropped)
 
-    # 多余空行、空格、重复标点
-    result = _BLANK.sub("\n\n", result)
-    result = _SPACE.sub(" ", result)
-    result = _DUP_PUNCT.sub(r"\1", result)
+    sub_with_guards("blank_lines", _BLANK, "\n\n")
+    sub_with_guards("inline_spaces", _SPACE, " ")
+    sub_with_guards("dup_punct", _DUP_PUNCT, r"\1")
+    sub_with_guards("dup_punct_zh", _DUP_PUNCT_ZH, r"\1")
 
-    # 去除多余逗号句号
-    result = re.sub(r'[,，]\s*[,，]', '，', result)
-    result = re.sub(r'[。！!？?]\s*[。！!？?]', '。', result)
+    before = masked
+    # 只去掉首尾换行与尾部空白；首行缩进必须保留
+    masked = masked.strip("\r\n").rstrip()
+    record("trim", before, masked, [])
 
-    # 清理空白行首尾
-    result = result.strip()
+    return masked, hits
 
+
+def compress(
+    text: str,
+    model: str = "gpt-4o",
+    min_keep_ratio: float | None = None,
+) -> SlimResult:
+    """规则压缩 + 保护区 + 净收益闸门，返回完整结果（供 --diff 报告使用）"""
+    threshold = DEFAULT_MIN_KEEP_RATIO if min_keep_ratio is None else min_keep_ratio
+    result = SlimResult(original=text, compressed=text, model=model)
+    if not text or not text.strip():
+        return result
+
+    masked, regions = protect_regions(text)
+    result.regions = regions
+    neg_placeholders = {r.placeholder for r in regions if r.kind == "negation"}
+
+    compressed_masked, hits = _apply_rules(masked, neg_placeholders, model)
+    result.hits = hits
+    restored = restore_regions(compressed_masked, regions)
+
+    # 保护区保留率校验
+    if regions:
+        kept = sum(1 for r in regions if r.text in restored)
+        result.preserved_ratio = round(kept / len(regions), 4)
+    else:
+        result.preserved_ratio = 1.0
+
+    result.tokens_before = count(text, model)
+    result.tokens_after = count(restored, model)
+
+    if result.preserved_ratio < threshold:
+        result.fallback = True
+        result.reason = f"保护区保留率 {result.preserved_ratio} 低于阈值 {threshold}"
+        result.compressed = text
+        result.tokens_after = result.tokens_before
+        return result
+
+    if result.tokens_after >= result.tokens_before:
+        result.fallback = True
+        result.reason = "压缩后 token 数没有减少，回退原文"
+        result.compressed = text
+        result.tokens_after = result.tokens_before
+        return result
+
+    result.compressed = restored
     return result
+
+
+def strip_text(
+    text: str,
+    model: str = "gpt-4o",
+    min_keep_ratio: float | None = None,
+) -> str:
+    """应用冗余检测模式，在保留语义的前提下精简文本。
+
+    压缩无效（token 数没有变少）或保护区被破坏时，返回原文。
+    """
+    if not text:
+        return text
+    return compress(text, model=model, min_keep_ratio=min_keep_ratio).compressed
 
 
 def smart_compress(
@@ -168,7 +508,7 @@ def smart_compress(
     base_url = base_url or os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
     if not api_key:
         raise ValueError("需要 API 密钥")
-    cleaned = strip_text(text)
+    cleaned = strip_text(text, model=model)
     try:
         if looks_like_code(cleaned):
             sys_prompt = "你是代码摘要助手。保留关键逻辑、API 接口，删除冗余注释和示例。"
@@ -240,10 +580,26 @@ class CompressReport:
             "savings_pct": self.savings_pct,
             "cost_saved_usd": round(self.cost_saved, 6),
             "model": self.model,
+            "metadata": self.metadata,
         }
 
 
-def quick_slim(text: str, model: str = "gpt-4o") -> CompressReport:
+def quick_slim(
+    text: str,
+    model: str = "gpt-4o",
+    min_keep_ratio: float | None = None,
+) -> CompressReport:
     """快速瘦身：仅规则去冗余，离线执行无需 API"""
-    cleaned = strip_text(text)
-    return CompressReport(original=text, compressed=cleaned, model=model)
+    result = compress(text, model=model, min_keep_ratio=min_keep_ratio)
+    return CompressReport(
+        original=text,
+        compressed=result.compressed,
+        model=model,
+        metadata={
+            "fallback": result.fallback,
+            "reason": result.reason,
+            "protected_regions": len(result.regions),
+            "preserved_ratio": result.preserved_ratio,
+            "rules": [h.to_dict() for h in result.hits],
+        },
+    )
