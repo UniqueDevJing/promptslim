@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 336" width="1000" height="336" role="img" aria-label="PromptSlim 流水线：原始 Prompt 经保护区掩码、冗余剥离、保护区还原、净收益闸门后输出压缩文本，未省下 token 或保护区受损则回退原文">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="1" stop-color="#121a2c"/>
+    </linearGradient>
+    <marker id="ar" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#3b4d6b"/>
+    </marker>
+    <marker id="ar-ok" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#34d399"/>
+    </marker>
+    <marker id="ar-fb" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#f59e0b"/>
+    </marker>
+    <style>
+      text { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+      .h { font-size: 15px; font-weight: 700; fill: #f1f5f9; }
+      .b { font-size: 13px; font-weight: 600; fill: #e2e8f0; }
+      .s { font-size: 11px; fill: #94a3b8; }
+      .tag { font-size: 11px; font-weight: 700; fill: #7dd3fc; }
+      .ok { font-size: 11px; font-weight: 700; fill: #34d399; }
+      .fb { font-size: 11px; font-weight: 700; fill: #fbbf24; }
+      .card { fill: #131e36; stroke: #2b3c5c; stroke-width: 1.5; }
+      .gate { fill: #1a1a2e; stroke: #f59e0b; stroke-width: 1.6; }
+      .edge { fill: none; stroke: #33465f; stroke-width: 2; marker-end: url(#ar); }
+      .edge-ok { fill: none; stroke: #1f6f57; stroke-width: 2; marker-end: url(#ar-ok); }
+      .edge-fb { fill: none; stroke: #7a5a17; stroke-width: 2; marker-end: url(#ar-fb); }
+      .flow { fill: none; stroke: #38bdf8; stroke-width: 2.2; stroke-dasharray: 7 9; stroke-linecap: round;
+              animation: d 1.1s linear infinite; }
+      .flow-ok { stroke: #34d399; }
+      .flow-fb { stroke: #f59e0b; }
+      @keyframes d { to { stroke-dashoffset: -32; } }
+      .dot { fill: #38bdf8; }
+      .dot-ok { fill: #34d399; }
+      .dot-fb { fill: #f59e0b; }
+    </style>
+  </defs>
+
+  <rect width="1000" height="336" rx="16" fill="url(#bg)"/>
+  <rect x="0.75" y="0.75" width="998.5" height="334.5" rx="15.25" fill="none" stroke="#1e293b"/>
+
+  <text x="24" y="38" class="h">PromptSlim <tspan fill="#64748b">·</tspan> 先保护，再瘦身，<tspan fill="#fbbf24">不省就回退</tspan> <tspan fill="#64748b">·</tspan> <tspan fill="#7dd3fc">零 API 调用</tspan></text>
+
+  <!-- 1 原始 Prompt -->
+  <rect class="card" x="24" y="80" width="166" height="90" rx="12"/>
+  <text class="b" x="107" y="118" text-anchor="middle">原始 Prompt</text>
+  <text class="s" x="107" y="139" text-anchor="middle">中英文冗余文本</text>
+
+  <!-- 2 掩码 -->
+  <rect class="card" x="216" y="80" width="180" height="90" rx="12"/>
+  <text class="tag" x="306" y="104" text-anchor="middle">① 保护区掩码</text>
+  <text class="b" x="306" y="126" text-anchor="middle">__PSLIM_KEEP_N__</text>
+  <text class="s" x="306" y="146" text-anchor="middle">代码 · JSON · 数字 · 否定</text>
+  <text class="s" x="306" y="161" text-anchor="middle">URL · 路径 · 引号 · 占位符</text>
+
+  <!-- 3 剥离 -->
+  <rect class="card" x="422" y="80" width="166" height="90" rx="12"/>
+  <text class="tag" x="505" y="104" text-anchor="middle">② 冗余剥离</text>
+  <text class="b" x="505" y="128" text-anchor="middle">规则引擎</text>
+  <text class="s" x="505" y="148" text-anchor="middle">填充词 · 修饰词 · 啰嗦句式</text>
+
+  <!-- 4 还原 -->
+  <rect class="card" x="614" y="80" width="166" height="90" rx="12"/>
+  <text class="tag" x="697" y="104" text-anchor="middle">③ 还原保护区</text>
+  <text class="b" x="697" y="128" text-anchor="middle">逐字节回填</text>
+  <text class="s" x="697" y="148" text-anchor="middle">保护区内容零改动</text>
+
+  <!-- 5 闸门 -->
+  <rect class="gate" x="806" y="72" width="170" height="106" rx="12"/>
+  <text class="fb" x="891" y="96" text-anchor="middle">④ 净收益闸门</text>
+  <text class="b" x="891" y="119" text-anchor="middle">token 必须下降</text>
+  <text class="b" x="891" y="137" text-anchor="middle">保护区保留率 ≥ 阈值</text>
+  <text class="s" x="891" y="157" text-anchor="middle">默认 100% · min_keep_ratio</text>
+
+  <!-- arrows row 1 -->
+  <path class="edge" d="M190 125 H212"/>
+  <path class="flow" d="M190 125 H212"/>
+  <circle class="dot" r="3.5"><animateMotion dur="1.2s" repeatCount="indefinite" path="M190 125 H212"/></circle>
+
+  <path class="edge" d="M396 125 H418"/>
+  <path class="flow" d="M396 125 H418"/>
+  <circle class="dot" r="3.5"><animateMotion dur="1.2s" repeatCount="indefinite" path="M396 125 H418"/></circle>
+
+  <path class="edge" d="M588 125 H610"/>
+  <path class="flow" d="M588 125 H610"/>
+  <circle class="dot" r="3.5"><animateMotion dur="1.2s" repeatCount="indefinite" path="M588 125 H610"/></circle>
+
+  <path class="edge" d="M780 125 H802"/>
+  <path class="flow" d="M780 125 H802"/>
+  <circle class="dot" r="3.5"><animateMotion dur="1.2s" repeatCount="indefinite" path="M780 125 H802"/></circle>
+
+  <!-- 输出：压缩文本（成功路径） -->
+  <path class="edge-ok" d="M846 178 V 256 H 592"/>
+  <path class="flow flow-ok" d="M846 178 V 256 H 592"/>
+  <circle class="dot-ok" r="3.5"><animateMotion dur="2.2s" repeatCount="indefinite" path="M846 178 V 256 H 592"/></circle>
+  <text class="ok" x="712" y="247" text-anchor="middle">省了 · 保护区完好</text>
+
+  <rect class="card" x="422" y="228" width="166" height="56" rx="12"/>
+  <text class="b" x="505" y="252" text-anchor="middle">输出：压缩后文本</text>
+  <text class="s" x="505" y="270" text-anchor="middle">1589 → 1455 token（示例语料）</text>
+
+  <!-- 回退原文（兜底路径） -->
+  <path class="edge-fb" d="M891 178 V 224"/>
+  <path class="flow flow-fb" d="M891 178 V 224"/>
+  <circle class="dot-fb" r="3.5"><animateMotion dur="1.6s" repeatCount="indefinite" path="M891 178 V 224"/></circle>
+  <text class="fb" x="944" y="204" text-anchor="middle">未省 / 损坏</text>
+
+  <rect class="card" x="806" y="228" width="170" height="56" rx="12"/>
+  <text class="b" x="891" y="252" text-anchor="middle">回退：原文不变</text>
+  <text class="s" x="891" y="270" text-anchor="middle">绝不输出更差的结果</text>
+
+  <!-- footnote -->
+  <text class="s" x="24" y="318">计数口径：仅 OpenAI 系模型为原生 BPE 精确计数；Claude / DeepSeek / Qwen 使用 cl100k_base 近似估算（promptslim.tokenizer.is_native(model) 可查）</text>
+</svg>

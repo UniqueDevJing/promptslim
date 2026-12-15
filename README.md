@@ -1,14 +1,35 @@
+<div align="center">
+
 # PromptSlim
 
-A prompt slimming toolkit that cuts token usage at the source — before the request ever reaches the model API. Two lines of Python, or a one-line patch to your existing OpenAI client.
+**A prompt slimming toolkit that cuts token usage at the source — before the request ever reaches the model API.**
+Two lines of Python, or a one-line patch to your existing OpenAI client.
 
 [![PyPI version](https://img.shields.io/pypi/v/promptslim?style=flat-square)](https://pypi.org/project/promptslim/)
 [![Python](https://img.shields.io/pypi/pyversions/promptslim)](https://pypi.org/project/promptslim/)
 [![CI](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml/badge.svg)](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml)
+[![Tests](https://img.shields.io/badge/tests-74%20passed-brightgreen.svg)](#tests--quality)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Downloads](https://img.shields.io/pypi/dm/promptslim)](https://pypi.org/project/promptslim/)
 
-> Token optimization · cost saving · prompt engineering. 中文文档见 [README_zh.md](README_zh.md).
+Token optimization · cost saving · prompt engineering · 中文文档见 [README_zh.md](README_zh.md)
+
+<img src="docs/assets/pipeline.svg" alt="PromptSlim pipeline: mask protected regions, strip redundancy, restore protected regions, net-benefit gate, then output compressed text or fall back to the original" width="1000">
+
+</div>
+
+## Contents
+
+- [Why](#why)
+- [Install](#install)
+- [Usage](#usage)
+- [How it works](#how-it-works)
+- [Reproducible benchmark](#reproducible-benchmark)
+- [Token counting](#token-counting)
+- [Compared to alternatives](#compared-to-alternatives)
+- [Pair with AI Cost Sentinel](#pair-with-ai-cost-sentinel)
+- [Project structure](#project-structure)
+- [Known limitations](#known-limitations)
 
 ## Why
 
@@ -16,11 +37,21 @@ Every token sent to a model costs money. Filler words, redundant phrases, and po
 
 It is deliberately conservative: anything that carries meaning — code, JSON, template placeholders, quoted strings, URLs, file paths, numbers, and negations — is protected and restored byte-for-byte, and if compression does not reduce the token count, the original text is returned unchanged.
 
+| Problem | PromptSlim's answer |
+|---|---|
+| "um / basically / very very" fillers inflate every call | Rule-based redundancy stripping, zero API cost, fully offline |
+| Compression might break code, JSON, numbers, negations | Protected regions masked before compression and restored verbatim |
+| "Compressed" output sometimes ends up longer | Net-benefit gate: fall back to the original unless tokens drop and protected regions survive |
+| Long chat histories overflow the context window | Optional LLM pass (`smart_compress`) to condense history |
+| Unknown spend before and after the call | `report.savings_pct` / `report.cost_saved` per call + tiktoken counting |
+
 ## Install
 
 ```bash
 pip install promptslim
 ```
+
+Requires Python >= 3.10. Dependencies: `tiktoken`, `httpx`, `rich`.
 
 ## Usage
 
@@ -61,17 +92,71 @@ promptslim smart long_chat.json -m gpt-4o-mini   # LLM-powered compression
 promptslim compare old.txt new.txt               # before/after diff
 ```
 
+### Actual output
+
+```
+Original: In order to basically say that this is really very important
+          and actually I think we should definitely consider it.
+Slimmed:  to say that this is important and I think we should consider it.
+Saved:    33.3% tokens (21 → 14)
+
+Original: 嗯，那个我想说的是，这个功能非常非常非常好用，对吧？你知道吗？
+Slimmed:  我想说的是，这个功能好用，对？你知道吗？
+Saved:    31.8% tokens (22 → 15)
+```
+
+![PromptSlim CLI demo](demo.gif)
+
 ## How it works
 
 | Capability | Notes |
 |------------|-------|
 | Redundancy detection | Conservative Chinese & English patterns — fillers, redundant modifiers, verbose phrases (word-boundary matched) |
-| Protected regions | Fenced/inline code, JSON objects & arrays, `{var}` / `{{var}}` placeholders, quoted strings, URLs, file paths, numbers, negations — masked before compression and restored verbatim |
+| Protected regions | Fenced/inline code, JSON objects & arrays, `{var}` / `{{var}}` placeholders, quoted strings, URLs, file paths, numbers, negations — replaced with `__PSLIM_KEEP_N__` tokens before compression and restored verbatim |
 | Net-benefit gate | Falls back to the original text when the token count does not drop, or when a protected region is damaged (threshold configurable via `min_keep_ratio` / `PROMPTSLIM_MIN_KEEP_RATIO` / `--min-keep-ratio`, default 100%) |
 | Smart compression | Optional LLM pass for chat history before context overflow |
 | Token counting | tiktoken-based; **exact only for OpenAI models**, approximate for Claude / DeepSeek / Qwen (see below) |
 | Caching analysis | Estimates Anthropic Prompt Caching hit rate |
 | OpenAI patch | `patch_openai()` / `unpatch_openai()` rewrite requests in flight |
+
+```mermaid
+flowchart LR
+    subgraph Entry["接入方式"]
+        S["Python SDK<br/>quick_slim()"]
+        P["patch_openai()<br/>拦截 OpenAI SDK"]
+        C["CLI<br/>promptslim slim / smart / count"]
+    end
+
+    subgraph Core["promptslim 核心模块"]
+        CP["compressor.py<br/>保护区 + 冗余模式 + 净收益闸门"]
+        LC["smart_compress<br/>LLM 语义压缩（可选）"]
+        TK["tokenizer.py<br/>多模型 tiktoken 计数"]
+        CA["cache.py<br/>Anthropic Prompt Caching 分析"]
+    end
+
+    S --> CP
+    P --> CP
+    C --> CP
+    C --> LC
+    C --> TK
+    C --> CA
+    CP -->|"token 下降且保护区完好"| OUT["压缩后 Prompt"]
+    CP -->|"否则"| ORIG["原文返回"]
+    OUT --> API["LLM API"]
+    ORIG --> API
+```
+
+### Protected regions & redundancy coverage
+
+| Kind | Examples |
+|------|----------|
+| English fillers | `um, uh, hmm, basically, literally, actually` |
+| English modifiers | `very, really, extremely, absolutely` (kept next to negations) |
+| English verbose phrases | `in order to → to`, `due to the fact that → because` |
+| Chinese fillers | standalone sentence-initial particles `嗯/啊/哦/呃`, clause-final `呀/啦/嘛/吧` |
+| Chinese modifiers | `非常, 特别, 极其, 十分, 超级, 相当` |
+| Polite boilerplate | `希望对你有所帮助, 如有问题请随时联系` |
+| Repeated punctuation | `！！→！`, `？？→？` (repeated Chinese characters are no longer collapsed) |
 
 ## Reproducible benchmark
 
@@ -92,7 +177,34 @@ Latest run on the built-in corpus (`--seed 20260612 -n 24 -m gpt-4o`):
 | Code retention | 100% |
 | Samples that fell back to the original | 2 / 24 |
 
+```
+Token total (gpt-4o, 24 samples)
+
+before  ████████████████████████████████████████  1589
+after   █████████████████████████████████████      1455   -8.4%
+
+Per-sample savings distribution (min 0% / mean 11.2% / max 35.3%)
+
+0%      ███████████████████  (fallback / already concise)
+~10%    ██████████████████
+~20%    ███████████
+~30%+   ██████
+```
+
 Savings depend entirely on how redundant your prompts are; the range above is what this corpus produces, not a promise about your traffic. Retention is measured with regexes independent of the library's own protection logic.
+
+## Tests & quality
+
+| Suite | Cases | Focus |
+|---|:---:|---|
+| `tests/test_promptslim.py` | 36 | core compression, tokenizer, cache analysis, CLI, patch/unpatch |
+| `tests/test_preserve_regions.py` | 34 | protected regions, net-benefit gate, fallback behaviour |
+| Total (`pytest` run) | **74 passed** | 70 test functions expand to 74 collected cases; CI matrix: Python 3.10 / 3.11 / 3.12 |
+
+```bash
+pip install -e ".[dev]"
+python -m pytest tests/ -v
+```
 
 ## Token counting
 
@@ -104,7 +216,7 @@ Savings depend entirely on how redundant your prompts are; the range above is wh
 ## Compared to alternatives
 
 | | PromptSlim | promptfoo | Langfuse | tiktoken |
-|--|-----------|-----------|----------|----------|
+|--|:---:|:---:|:---:|:---:|
 | Pre-call compression | ✓ | ✗ | ✗ | ✗ |
 | Rule-based dedup | ✓ (conservative, protected regions) | ✗ | ✗ | ✗ |
 | LLM smart compression | ✓ | ✗ | ✗ | ✗ |
@@ -116,6 +228,16 @@ Savings depend entirely on how redundant your prompts are; the range above is wh
 ## Pair with AI Cost Sentinel
 
 Slim before the call, track after it. Together they close the cost-optimization loop:
+
+```mermaid
+flowchart LR
+    A["Prompt<br/>（含冗余）"] --> B["PromptSlim<br/>quick_slim / patch_openai"]
+    B -->|"压缩后 prompt"| C["AI Cost Sentinel<br/>:8000 代理"]
+    C -->|"转发"| D["上游 LLM API"]
+    D -->|"usage"| C
+    C --> E["SQLite<br/>调用与费用"]
+    E --> F["仪表盘 / 预算告警"]
+```
 
 ```python
 import openai
@@ -130,12 +252,14 @@ client.chat.completions.create(
 print(f"Estimated savings: ${report.cost_saved:.6f}/call")
 ```
 
+More on [ai-cost-sentinel](https://github.com/UniqueDevJing/ai-cost-sentinel).
+
 ## Project structure
 
 ```
 promptslim/
 ├── promptslim/
-│   ├── compressor.py   # protected regions + redundancy patterns + LLM compressor
+│   ├── compressor.py   # protected regions + redundancy patterns + net-benefit gate + LLM compressor
 │   ├── tokenizer.py    # multi-model token counting
 │   ├── patch.py        # OpenAI SDK monkey-patch
 │   ├── cache.py        # Anthropic Prompt Caching analysis
@@ -144,8 +268,10 @@ promptslim/
 ├── scripts/
 │   ├── benchmark.py        # reproducible benchmark (fixed seed, built-in corpus)
 │   └── generate_demo_gif.py
-├── tests/
-├── .github/workflows/
+├── tests/                  # 74 tests (core + protected regions)
+├── docs/assets/pipeline.svg  # animated pipeline diagram
+├── demo.gif / demo-new.png   # CLI demo
+├── .github/workflows/        # CI: test matrix + PyPI publish
 └── pyproject.toml
 ```
 
