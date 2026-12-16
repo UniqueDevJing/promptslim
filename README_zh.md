@@ -8,7 +8,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/promptslim?style=flat-square)](https://pypi.org/project/promptslim/)
 [![Python](https://img.shields.io/pypi/pyversions/promptslim)](https://pypi.org/project/promptslim/)
 [![CI](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml/badge.svg)](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml)
-[![Tests](https://img.shields.io/badge/tests-74%20passed-brightgreen.svg)](#测试与质量)
+[![Tests](https://img.shields.io/badge/tests-78%20passed-brightgreen.svg)](#测试与质量)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Downloads](https://img.shields.io/pypi/dm/promptslim)](https://pypi.org/project/promptslim/)
 
@@ -50,6 +50,8 @@ Token 优化 · 成本节省 · Prompt 工程 · LLM 工具 · [English](README.
 | 有时"压缩"完反而更长 | 净收益闸门：token 没下降或保护区受损就回退原文 |
 | 长对话历史撑爆上下文窗口 | 可选 LLM 语义压缩 `smart_compress` |
 | 调用前后花了多少说不清 | 每次报告 `savings_pct` / `cost_saved`，tiktoken 计数 |
+| 压缩静态提示词怕打碎 KV / Prompt Caching | `Prefix-Safe` 模式（`preserve_prefix_lines=N`）逐字节锁死前 N 行静态指令，只压动态尾部 |
+| Agent 工具返回巨型 JSON 带一堆空值和重复键 | `compact_tool_json()` 自动剔除空字段并将同构字典列表打包为 `_schema` + `rows`（`patch_openai` 对 `tool` 消息自动启用） |
 
 ## 快速开始
 

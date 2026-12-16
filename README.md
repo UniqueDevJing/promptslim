@@ -8,7 +8,7 @@ Two lines of Python, or a one-line patch to your existing OpenAI client.
 [![PyPI version](https://img.shields.io/pypi/v/promptslim?style=flat-square)](https://pypi.org/project/promptslim/)
 [![Python](https://img.shields.io/pypi/pyversions/promptslim)](https://pypi.org/project/promptslim/)
 [![CI](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml/badge.svg)](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml)
-[![Tests](https://img.shields.io/badge/tests-74%20passed-brightgreen.svg)](#tests--quality)
+[![Tests](https://img.shields.io/badge/tests-78%20passed-brightgreen.svg)](#tests--quality)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Downloads](https://img.shields.io/pypi/dm/promptslim)](https://pypi.org/project/promptslim/)
 
@@ -44,6 +44,8 @@ It is deliberately conservative: anything that carries meaning — code, JSON, t
 | "Compressed" output sometimes ends up longer | Net-benefit gate: fall back to the original unless tokens drop and protected regions survive |
 | Long chat histories overflow the context window | Optional LLM pass (`smart_compress`) to condense history |
 | Unknown spend before and after the call | `report.savings_pct` / `report.cost_saved` per call + tiktoken counting |
+| Compressing static prompts breaks KV / Prompt Caching | Prefix-Safe mode (`preserve_prefix_lines=N`) keeps leading static lines byte-identical |
+| Agent tools return bloated JSON with nulls and repeated keys | `compact_tool_json()` prunes empty fields and packs uniform object lists into `_schema` + `rows` |
 
 ## Install
 
