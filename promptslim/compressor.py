@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -440,11 +441,38 @@ def compress(
     text: str,
     model: str = "gpt-4o",
     min_keep_ratio: float | None = None,
+    preserve_prefix_lines: int = 0,
 ) -> SlimResult:
-    """规则压缩 + 保护区 + 净收益闸门，返回完整结果（供 --diff 报告使用）"""
+    """规则压缩 + 保护区 + 净收益闸门，返回完整结果（支持 Prefix-Safe 前缀冻结）"""
     threshold = DEFAULT_MIN_KEEP_RATIO if min_keep_ratio is None else min_keep_ratio
     result = SlimResult(original=text, compressed=text, model=model)
     if not text or not text.strip():
+        return result
+
+    if preserve_prefix_lines > 0:
+        lines = text.splitlines(keepends=True)
+        if preserve_prefix_lines >= len(lines):
+            result.tokens_before = count(text, model)
+            result.tokens_after = result.tokens_before
+            result.fallback = True
+            result.reason = "全部内容均在静态前缀保护区内，跳过压缩以保持 Prompt Caching 命中"
+            return result
+        prefix = "".join(lines[:preserve_prefix_lines])
+        tail = "".join(lines[preserve_prefix_lines:])
+        tail_res = compress(tail, model=model, min_keep_ratio=min_keep_ratio, preserve_prefix_lines=0)
+        combined = prefix + tail_res.compressed
+        result.regions = tail_res.regions
+        result.hits = tail_res.hits
+        result.preserved_ratio = tail_res.preserved_ratio
+        result.tokens_before = count(text, model)
+        result.tokens_after = count(combined, model)
+        if result.tokens_after >= result.tokens_before:
+            result.fallback = True
+            result.reason = "压缩后 token 数没有减少，回退原文"
+            result.compressed = text
+            result.tokens_after = result.tokens_before
+            return result
+        result.compressed = combined
         return result
 
     masked, regions = protect_regions(text)
@@ -487,14 +515,73 @@ def strip_text(
     text: str,
     model: str = "gpt-4o",
     min_keep_ratio: float | None = None,
+    preserve_prefix_lines: int = 0,
 ) -> str:
-    """应用冗余检测模式，在保留语义的前提下精简文本。
-
-    压缩无效（token 数没有变少）或保护区被破坏时，返回原文。
-    """
+    """应用冗余检测模式，在保留语义的前提下精简文本（支持 preserve_prefix_lines 保护 KV Cache）。"""
     if not text:
         return text
-    return compress(text, model=model, min_keep_ratio=min_keep_ratio).compressed
+    return compress(
+        text,
+        model=model,
+        min_keep_ratio=min_keep_ratio,
+        preserve_prefix_lines=preserve_prefix_lines,
+    ).compressed
+
+
+def _prune_empty(value):
+    if isinstance(value, dict):
+        cleaned = {}
+        for k, v in value.items():
+            pv = _prune_empty(v)
+            if pv is None or pv == "" or pv == [] or pv == {}:
+                continue
+            cleaned[k] = pv
+        return cleaned
+    if isinstance(value, list):
+        items = [_prune_empty(v) for v in value]
+        return [v for v in items if v is not None and v != "" and v != [] and v != {}]
+    return value
+
+
+def _pack_uniform_dicts(value):
+    """将同构字典列表 (>=3 条) 压成 {columns, rows}，消除重复 key 名消耗。"""
+    if isinstance(value, list) and len(value) >= 3 and all(isinstance(x, dict) for x in value):
+        keys: list[str] = []
+        for item in value:
+            for k in item:
+                if k not in keys:
+                    keys.append(k)
+        if len(keys) >= 2:
+            rows = [[_pack_uniform_dicts(item.get(k)) for k in keys] for item in value]
+            return {"_schema": keys, "rows": rows}
+    if isinstance(value, dict):
+        return {k: _pack_uniform_dicts(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_pack_uniform_dicts(v) for v in value]
+    return value
+
+
+def compact_tool_json(
+    raw: str | dict | list,
+    *,
+    drop_empty: bool = True,
+    pack_tables: bool = True,
+) -> str:
+    """针对 Agent Tool 返回的冗余 JSON 做无损紧凑化（去空值 + 同构列表列式打包 + 去空白）。"""
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            return raw
+        original_str = raw
+    else:
+        data = raw
+        original_str = json.dumps(raw, ensure_ascii=False)
+
+    cleaned = _prune_empty(data) if drop_empty else data
+    packed = _pack_uniform_dicts(cleaned) if pack_tables else cleaned
+    compact = json.dumps(packed, ensure_ascii=False, separators=(",", ":"))
+    return compact if len(compact) < len(original_str) else original_str
 
 
 def smart_compress(

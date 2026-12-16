@@ -9,6 +9,7 @@ from .cache import CacheReport, analyze  # noqa: F401
 from .compressor import (  # noqa: F401
     CompressReport,
     SlimResult,
+    compact_tool_json,
     compress,
     looks_like_code,
     protect_regions,

@@ -29,7 +29,7 @@ def patch_openai(aggressive: bool = False):
     if _patched:
         return
 
-    from .compressor import looks_like_code, strip_text
+    from .compressor import compact_tool_json, looks_like_code, strip_text
 
     def _compress_messages(messages: list[dict]) -> list[dict]:
         compressed = []
@@ -39,6 +39,8 @@ def patch_openai(aggressive: bool = False):
                 role = msg.get("role", "")
                 if role == "system":
                     compressed.append(msg)
+                elif role == "tool":
+                    compressed.append({**msg, "content": compact_tool_json(content)})
                 elif not looks_like_code(content):
                     compressed.append({**msg, "content": strip_text(content)})
                 else:
