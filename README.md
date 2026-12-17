@@ -288,4 +288,4 @@ promptslim/
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+Released under the MIT License — see [LICENSE](LICENSE) for details.
