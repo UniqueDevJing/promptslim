@@ -1,8 +1,32 @@
 # Changelog
 
-## [Unreleased] — fix/preserve-regions
+## [0.5.0] - 2026-12-19
 
 ### Fixed
+- **`compact_tool_json()` is now truly lossless by default** (`lossless=True`):
+  null / empty string / empty array / empty object and list elements are
+  preserved; uniform dict lists pack only when key sets are identical, with a
+  `_pslim_packed` marker and `_n` row count; new `expand_tool_json()`
+  round-trips marked structures (plain `_schema`/`rows` data is untouched).
+  The net-benefit gate now compares token counts, not character length.
+  The old empty-pruning behaviour is explicit opt-in via `lossless=False`
+  (lossy); `lossless=True` + `drop_empty=True` raises `ValueError`.
+- **Patch cache-safety**: `system`/`developer` messages are never compressed;
+  `user`/`tool` compression is deterministic, so identical messages produce
+  byte-identical output every turn and history re-compression keeps prompt/KV
+  cache prefixes stable. `model` is passed through for counting, positional
+  `messages` are handled, content-parts pass through untouched,
+  `aggressive=True` maps to lossy tool compaction (default lossless), and
+  `patch_openai()` raises `ImportError` when openai is not installed instead
+  of silently pretending to install.
+
+### Changed
+- Dependencies split into extras: core requires only `tiktoken`;
+  `promptslim[smart]` adds `httpx`, `promptslim[cli]` adds `rich`
+  (both lazily imported with install hints).
+- README test counts corrected to the measured 86 passed.
+
+### Fixed (preserve-regions, previously unreleased)
 - **Semantic damage**: content words, numbers and negations are no longer deleted
   (`捕获异常` / `100以上` / `三个参数` / `not very good` / `the word 'like'` all survive).
 - Protected regions: fenced & inline code, JSON objects/arrays, `{var}` / `{{var}}`,

@@ -3,7 +3,7 @@ PromptSlim — AI 提示词瘦身工具包
 从源头减少 Token 消耗，支持多模型、中英文、Prompt Caching。
 """
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"
 
 from .cache import CacheReport, analyze  # noqa: F401
 from .compressor import (  # noqa: F401
@@ -11,6 +11,7 @@ from .compressor import (  # noqa: F401
     SlimResult,
     compact_tool_json,
     compress,
+    expand_tool_json,
     looks_like_code,
     protect_regions,
     quick_slim,

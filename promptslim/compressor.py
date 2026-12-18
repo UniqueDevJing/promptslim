@@ -1,6 +1,6 @@
 """文本压缩器 — 结构化保护区 + 中英文冗余检测 + LLM 深度压缩
 
-安全模型（v0.4.2 起）：
+安全模型（v0.5.0 起）：
 1. **保护区**：压缩前把不可压缩内容替换成占位符，压缩后原样还原。
    保护区包括：围栏代码块、行内代码、JSON 对象/数组、`{var}` / `{{var}}` 模板占位符、
    引号内字符串、URL、文件路径、数字、否定词（不/没/无/非/未/别 + not/no/never/without）。
@@ -15,8 +15,6 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field
-
-import httpx
 
 from .tokenizer import cost, count
 
@@ -543,31 +541,62 @@ def _prune_empty(value):
     return value
 
 
-def _pack_uniform_dicts(value):
-    """将同构字典列表 (>=3 条) 压成 {columns, rows}，消除重复 key 名消耗。"""
+def _pack_uniform_dicts(value, *, lossless: bool):
+    """将同构字典列表 (>=3 条) 列式打包，消除重复 key 名消耗。
+
+    lossless=True 时仅当所有 dict 键集完全相同才打包（缺失键与 null 不可混淆），
+    打包结构带 ``_pslim_packed`` 标记与 ``_n`` 行数，可用 expand_tool_json() 还原；
+    lossless=False 时沿用旧行为：键取并集、缺失键补 null（有损）。
+    """
     if isinstance(value, list) and len(value) >= 3 and all(isinstance(x, dict) for x in value):
-        keys: list[str] = []
-        for item in value:
-            for k in item:
-                if k not in keys:
-                    keys.append(k)
-        if len(keys) >= 2:
-            rows = [[_pack_uniform_dicts(item.get(k)) for k in keys] for item in value]
+        if lossless:
+            keys = list(value[0])
+            uniform = all(set(item) == set(keys) for item in value)
+        else:
+            keys = []
+            for item in value:
+                for k in item:
+                    if k not in keys:
+                        keys.append(k)
+            uniform = True
+        if uniform and len(keys) >= 2:
+            rows = [
+                [_pack_uniform_dicts(item.get(k), lossless=lossless) for k in keys]
+                for item in value
+            ]
+            if lossless:
+                return {"_pslim_packed": 1, "_schema": keys, "rows": rows, "_n": len(rows)}
             return {"_schema": keys, "rows": rows}
     if isinstance(value, dict):
-        return {k: _pack_uniform_dicts(v) for k, v in value.items()}
+        return {k: _pack_uniform_dicts(v, lossless=lossless) for k, v in value.items()}
     if isinstance(value, list):
-        return [_pack_uniform_dicts(v) for v in value]
+        return [_pack_uniform_dicts(v, lossless=lossless) for v in value]
     return value
 
 
 def compact_tool_json(
     raw: str | dict | list,
     *,
-    drop_empty: bool = True,
+    lossless: bool = True,
+    drop_empty: bool | None = None,
     pack_tables: bool = True,
+    model: str = "gpt-4o",
 ) -> str:
-    """针对 Agent Tool 返回的冗余 JSON 做无损紧凑化（去空值 + 同构列表列式打包 + 去空白）。"""
+    """针对 Agent Tool 返回的 JSON 做紧凑化（列式打包 + 去空白）。
+
+    默认 lossless=True 为真无损：不删 null / 空串 / 空数组 / 空对象、不删列表
+    元素，同构列表打包带 ``_pslim_packed`` 标记，可用 expand_tool_json() 往返
+    还原。lossless=False 为旧有损行为：drop_empty 默认 True，会删空字段与空
+    元素、异构 dict 缺失键补 null——仅在确认空值无语义时使用。
+
+    净收益闸门按 token 计数（count(..., model)）：压缩后 token 数未减少时
+    返回原文。非 JSON 字符串原样返回。
+    """
+    if lossless and drop_empty:
+        raise ValueError(
+            "lossless=True 与 drop_empty=True 冲突：删空值是有损操作，"
+            "请改用 lossless=False 显式启用有损模式"
+        )
     if isinstance(raw, str):
         try:
             data = json.loads(raw)
@@ -576,12 +605,59 @@ def compact_tool_json(
         original_str = raw
     else:
         data = raw
-        original_str = json.dumps(raw, ensure_ascii=False)
+        original_str = json.dumps(raw, ensure_ascii=False, separators=(",", ":"))
 
-    cleaned = _prune_empty(data) if drop_empty else data
-    packed = _pack_uniform_dicts(cleaned) if pack_tables else cleaned
+    # 无损模式永不删空值；有损模式 drop_empty 默认 True
+    cleaned = data if lossless or drop_empty is False else _prune_empty(data)
+    packed = _pack_uniform_dicts(cleaned, lossless=lossless) if pack_tables else cleaned
     compact = json.dumps(packed, ensure_ascii=False, separators=(",", ":"))
-    return compact if len(compact) < len(original_str) else original_str
+    return compact if count(compact, model) < count(original_str, model) else original_str
+
+
+def _is_packed(value) -> bool:
+    """是否为 compact_tool_json 无损打包结构（带标记且行列自洽）。"""
+    if not isinstance(value, dict) or set(value) != {"_pslim_packed", "_schema", "rows", "_n"}:
+        return False
+    schema, rows, n = value["_schema"], value["rows"], value["_n"]
+    return (
+        value["_pslim_packed"] == 1
+        and isinstance(schema, list)
+        and all(isinstance(k, str) for k in schema)
+        and len(set(schema)) == len(schema)
+        and isinstance(rows, list)
+        and n == len(rows)
+        and all(isinstance(row, list) and len(row) == len(schema) for row in rows)
+    )
+
+
+def _expand_packed(value):
+    if _is_packed(value):
+        schema = value["_schema"]
+        return [
+            {k: _expand_packed(cell) for k, cell in zip(schema, row, strict=True)}
+            for row in value["rows"]
+        ]
+    if isinstance(value, dict):
+        return {k: _expand_packed(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_expand_packed(v) for v in value]
+    return value
+
+
+def expand_tool_json(raw: str | dict | list):
+    """还原 compact_tool_json(lossless=True) 的打包结构，返回解析后的 Python 对象。
+
+    只还原带 ``_pslim_packed`` 标记且行列自洽的结构；普通含 ``_schema``/``rows``
+    的业务数据原样返回。非 JSON 字符串原样返回。
+    """
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            return raw
+    else:
+        data = raw
+    return _expand_packed(data)
 
 
 def smart_compress(
@@ -595,6 +671,12 @@ def smart_compress(
     base_url = base_url or os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
     if not api_key:
         raise ValueError("需要 API 密钥")
+    try:
+        import httpx
+    except ImportError as exc:
+        raise ImportError(
+            "smart_compress 需要 httpx，请安装：pip install promptslim[smart]"
+        ) from exc
     cleaned = strip_text(text, model=model)
     try:
         if looks_like_code(cleaned):
