@@ -123,7 +123,7 @@ class TestNetBenefitGate:
         from promptslim import compressor
         text = "配置 timeout=30，嗯，那个其实吧。"
 
-        def _broken(masked, neg_placeholders, model):
+        def _broken(masked, neg_placeholders, model, **kwargs):
             return re.sub(r"__PSLIM_KEEP_\d+__", "", masked), []
 
         monkeypatch.setattr(compressor, "_apply_rules", _broken)
@@ -136,7 +136,7 @@ class TestNetBenefitGate:
         from promptslim import compressor
         text = "配置 timeout=30，嗯，那个其实吧。"
 
-        def _broken(masked, neg_placeholders, model):
+        def _broken(masked, neg_placeholders, model, **kwargs):
             return re.sub(r"__PSLIM_KEEP_\d+__", "", masked), []
 
         monkeypatch.setattr(compressor, "_apply_rules", _broken)

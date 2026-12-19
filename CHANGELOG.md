@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.6.0] - 2026-12-19
+
+### Changed
+- **`cache.analyze()` rewritten on cumulative-prefix semantics**:
+  tools → system → messages order, per-model minimum cacheable length
+  table (overridable), 5m/1h TTL write multipliers (1.25x/2x),
+  volatile-content detection (UUID / ISO datetime / date / timestamp /
+  current-time phrases) that invalidates downstream breakpoints, and
+  suggested breakpoints (max 4). `cacheable_tokens` is now the
+  cumulative prefix at the last suggested breakpoint.
+- **`dup_line` now removes only consecutive duplicate lines by default**;
+  non-consecutive repeats are usually structural. `dedupe_lines="all"`
+  restores the old behaviour, `"off"` disables it (on `compress` /
+  `strip_text` / `quick_slim`).
+- **Patch covers content-parts and the Responses API**: text parts are
+  compressed (non-text parts untouched, static roles still exempt);
+  Responses `input` is compressed, `instructions` never, and
+  `function_call_output` goes through lossless tool-JSON compaction.
+
+### Fixed
+- Protected-region verification is now count + order based
+  (`verify_regions`): a dropped duplicate region or a reordered
+  placeholder no longer passes as preserved.
+- `_find_balanced` is string/escape aware: braces inside JSON strings
+  and escaped quotes no longer break span detection; mismatched
+  brackets abandon the span; only outermost spans are returned.
+- `quick_slim()` exposes `preserve_prefix_lines` like `compress()`.
+
 ## [0.5.0] - 2026-12-19
 
 ### Fixed

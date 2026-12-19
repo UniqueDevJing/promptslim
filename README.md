@@ -8,7 +8,7 @@ Two lines of Python, or a one-line patch to your existing OpenAI client.
 [![PyPI version](https://img.shields.io/pypi/v/promptslim?style=flat-square)](https://pypi.org/project/promptslim/)
 [![Python](https://img.shields.io/pypi/pyversions/promptslim)](https://pypi.org/project/promptslim/)
 [![CI](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml/badge.svg)](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml)
-[![Tests](https://img.shields.io/badge/tests-86%20passed-brightgreen.svg)](#tests--quality)
+[![Tests](https://img.shields.io/badge/tests-96%20passed-brightgreen.svg)](#tests--quality)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Downloads](https://img.shields.io/pypi/dm/promptslim)](https://pypi.org/project/promptslim/)
 
@@ -82,7 +82,7 @@ response = client.chat.completions.create(model="gpt-4o", messages=[...])
 promptslim.unpatch_openai()  # restores the original SDK methods
 ```
 
-Cache-safe by determinism: `system`/`developer` messages are never compressed, and `user`/`tool` compression is a deterministic pure function — the same messages produce byte-identical output every turn, so re-compressing history does not break prompt/KV-cache prefix stability. `patch_openai(aggressive=True)` switches tool-message compaction to the lossy mode (empty-field pruning); the default is lossless.
+Cache-safe by determinism: `system`/`developer` messages are never compressed, and `user`/`tool` compression is a deterministic pure function — the same messages produce byte-identical output every turn, so re-compressing history does not break prompt/KV-cache prefix stability. `patch_openai(aggressive=True)` switches tool-message compaction to the lossy mode (empty-field pruning); the default is lossless. Text parts inside content-parts are compressed (non-text parts untouched), and the Responses API is patched too (`input` compressed, `instructions` static prefix untouched, `function_call_output` via lossless tool-JSON compaction).
 
 > **Warning — versions before this fix must not enable `patch_openai()` on production prompts.**
 > In those versions `unpatch_openai()` was a no-op (the module-level originals were never bound), so the patch could not be removed, and the rule engine had no protected regions — it could delete content words, numbers and negations from live prompts. Upgrade first, then patch.
@@ -123,7 +123,8 @@ Saved:    31.8% tokens (22 → 15)
 | Smart compression | Optional LLM pass for chat history before context overflow |
 | Token counting | tiktoken-based; **exact only for OpenAI models**, approximate for Claude / DeepSeek / Qwen (see below) |
 | Caching analysis | Estimates Anthropic Prompt Caching hit rate |
-| OpenAI patch | `patch_openai()` / `unpatch_openai()` rewrite requests in flight; static roles untouched, deterministic output keeps cache prefixes stable |
+| OpenAI patch | `patch_openai()` / `unpatch_openai()` rewrite Chat Completions and Responses requests in flight; static roles/`instructions` untouched, deterministic output keeps cache prefixes stable |
+| Cache analysis | `analyze(messages, model, tools=..., ttl='5m'|'1h')` evaluates the cumulative tools → system → messages prefix, per-model minimum cacheable length, volatile-content (UUID/timestamp) detection, and suggested breakpoints (max 4) |
 | Tool JSON compaction | `compact_tool_json()` lossless by default (marked `_pslim_packed` tables, `expand_tool_json()` round-trip, token-count gate); `lossless=False` is the explicit lossy mode |
 
 ```mermaid
@@ -207,7 +208,8 @@ Savings depend entirely on how redundant your prompts are; the range above is wh
 | `tests/test_promptslim.py` | 36 | core compression, tokenizer, cache analysis, CLI, patch/unpatch |
 | `tests/test_preserve_regions.py` | 38 | protected regions, net-benefit gate, fallback behaviour |
 | `tests/test_prefix_and_json.py` | 12 | Prefix-Safe, lossless/lossy tool JSON, patch cache-safety |
-| Total (`pytest` run) | **86 passed** | collected cases across the three suites; CI matrix: Python 3.10 / 3.11 / 3.12 |
+| `tests/test_p1_cache_protection.py` | 10 | cumulative-prefix cache analysis, region verification, dup-line modes, content-parts/Responses patch |
+| Total (`pytest` run) | **96 passed** | collected cases across the four suites; CI matrix: Python 3.10 / 3.11 / 3.12 |
 
 ```bash
 pip install -e ".[dev]"
@@ -276,7 +278,7 @@ promptslim/
 ├── scripts/
 │   ├── benchmark.py        # reproducible benchmark (fixed seed, built-in corpus)
 │   └── generate_demo_gif.py
-├── tests/                  # 86 tests (core + protected regions + prefix/JSON)
+├── tests/                  # 96 tests (core + protected regions + prefix/JSON + P1)
 ├── docs/assets/pipeline.svg  # animated pipeline diagram
 ├── demo.gif / demo-new.png   # CLI demo
 ├── .github/workflows/        # CI: test matrix + PyPI publish

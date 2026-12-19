@@ -112,30 +112,54 @@ _REGION_PATTERNS: list[tuple[str, re.Pattern]] = [
 
 
 def _find_balanced(text: str) -> list[tuple[int, int]]:
-    """扫描平衡的 {...} / [...] 片段（JSON 对象/数组、模板占位符）"""
+    """扫描平衡的 {...} / [...] 片段（JSON 对象/数组、模板占位符）。
+
+    字符串感知：引号内的括号不计深度，反斜杠转义不误判引号结束
+    （如 {"a": "} 不是结束"}、{"a": "\\"}"}）。括号类型必须配对，
+    错配（如 {[}]）整段放弃。只返回最外层片段，内层不重复返回。
+    """
     spans: list[tuple[int, int]] = []
     pairs = {"{": "}", "[": "]"}
+    closers = set(pairs.values())
     i = 0
     n = len(text)
     while i < n:
-        ch = text[i]
-        if ch not in pairs:
+        if text[i] not in pairs:
             i += 1
             continue
-        depth = 0
+        stack: list[str] = []
         j = i
+        in_string = False
+        quote = ""
+        escaped = False
+        matched_end = -1
         while j < n and j - i <= _MAX_JSON_SPAN:
             c = text[j]
-            if c in pairs:
-                depth += 1
-            elif c in "}]":
-                depth -= 1
-                if depth == 0:
-                    if j - i >= 2:
-                        spans.append((i, j + 1))
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif c == "\\":
+                    escaped = True
+                elif c == quote:
+                    in_string = False
+            elif c in ('"', "'"):
+                in_string = True
+                quote = c
+            elif c in pairs:
+                stack.append(pairs[c])
+            elif c in closers:
+                if not stack or stack[-1] != c:
+                    break  # 错配：放弃本段
+                stack.pop()
+                if not stack:
+                    matched_end = j + 1
                     break
             j += 1
-        i += 1
+        if matched_end > i + 2:
+            spans.append((i, matched_end))
+            i = matched_end
+        else:
+            i += 1
     return spans
 
 
@@ -202,6 +226,28 @@ def restore_regions(masked: str, regions: list[Region]) -> str:
         return regions[idx].text if idx < len(regions) else m.group(0)
 
     return pattern.sub(_sub, masked)
+
+
+def verify_regions(masked: str, regions: list[Region]) -> float:
+    """保护区保留率校验（计数 + 顺序），返回 0~1。
+
+    旧口径用子串包含判断：重复文本的保护区即使丢了一个也会因另一份
+    相同文本存在而误报保留，且不查顺序。新口径要求每个占位符在掩码
+    文本中恰好出现一次且按原顺序出现；任一不满足即不计入保留。
+    """
+    if not regions:
+        return 1.0
+    kept = 0
+    cursor = 0
+    for region in regions:
+        if masked.count(region.placeholder) != 1:
+            continue
+        pos = masked.find(region.placeholder, cursor)
+        if pos < 0:
+            continue
+        kept += 1
+        cursor = pos + len(region.placeholder)
+    return round(kept / len(regions), 4)
 
 
 # ═══════════════════════════════════════════════════
@@ -368,7 +414,9 @@ class SlimResult:
         }
 
 
-def _apply_rules(masked: str, neg_placeholders: set[str], model: str) -> tuple[str, list[RuleHit]]:
+def _apply_rules(
+    masked: str, neg_placeholders: set[str], model: str, dedupe_lines: str = "consecutive"
+) -> tuple[str, list[RuleHit]]:
     hits: list[RuleHit] = []
 
     def record(rule: str, before: str, after: str, snippets: list[str]) -> None:
@@ -407,20 +455,29 @@ def _apply_rules(masked: str, neg_placeholders: set[str], model: str) -> tuple[s
     sub_with_guards("zh_marker", _MARKER_ZH, "")
 
     # --- 通用清理 ---
-    before = masked
-    seen: set[str] = set()
-    lines: list[str] = []
-    dropped: list[str] = []
-    for line in masked.split("\n"):
-        s = line.strip()
-        if s and s in seen:
-            dropped.append(line)
-            continue
-        if s:
-            seen.add(s)
-        lines.append(line)
-    masked = "\n".join(lines)
-    record("dup_line", before, masked, dropped)
+    # dup_line 默认仅删连续重复行：非连续的相同行常是结构分隔/列表项/
+    # 对照表行，误删会改语义。dedupe_lines="all" 恢复旧的全量去重，
+    # "off" 完全关闭。
+    if dedupe_lines != "off":
+        before = masked
+        seen: set[str] = set()
+        lines: list[str] = []
+        dropped: list[str] = []
+        prev_kept = None
+        for line in masked.split("\n"):
+            stripped = line.strip()
+            is_dup = bool(stripped) and (
+                stripped in seen if dedupe_lines == "all" else stripped == prev_kept
+            )
+            if is_dup:
+                dropped.append(line)
+                continue
+            if stripped:
+                seen.add(stripped)
+                prev_kept = stripped
+            lines.append(line)
+        masked = "\n".join(lines)
+        record("dup_line", before, masked, dropped)
 
     sub_with_guards("blank_lines", _BLANK, "\n\n")
     sub_with_guards("inline_spaces", _SPACE, " ")
@@ -440,8 +497,15 @@ def compress(
     model: str = "gpt-4o",
     min_keep_ratio: float | None = None,
     preserve_prefix_lines: int = 0,
+    dedupe_lines: str = "consecutive",
 ) -> SlimResult:
-    """规则压缩 + 保护区 + 净收益闸门，返回完整结果（支持 Prefix-Safe 前缀冻结）"""
+    """规则压缩 + 保护区 + 净收益闸门，返回完整结果（支持 Prefix-Safe 前缀冻结）
+
+    dedupe_lines: "consecutive"（默认，仅删连续重复行）/ "all"（全量去重，
+    旧行为）/ "off"（不删重复行）。
+    """
+    if dedupe_lines not in ("consecutive", "all", "off"):
+        raise ValueError(f"dedupe_lines 必须是 consecutive/all/off，收到 {dedupe_lines!r}")
     threshold = DEFAULT_MIN_KEEP_RATIO if min_keep_ratio is None else min_keep_ratio
     result = SlimResult(original=text, compressed=text, model=model)
     if not text or not text.strip():
@@ -457,7 +521,10 @@ def compress(
             return result
         prefix = "".join(lines[:preserve_prefix_lines])
         tail = "".join(lines[preserve_prefix_lines:])
-        tail_res = compress(tail, model=model, min_keep_ratio=min_keep_ratio, preserve_prefix_lines=0)
+        tail_res = compress(
+            tail, model=model, min_keep_ratio=min_keep_ratio,
+            preserve_prefix_lines=0, dedupe_lines=dedupe_lines,
+        )
         combined = prefix + tail_res.compressed
         result.regions = tail_res.regions
         result.hits = tail_res.hits
@@ -477,16 +544,12 @@ def compress(
     result.regions = regions
     neg_placeholders = {r.placeholder for r in regions if r.kind == "negation"}
 
-    compressed_masked, hits = _apply_rules(masked, neg_placeholders, model)
+    compressed_masked, hits = _apply_rules(masked, neg_placeholders, model, dedupe_lines=dedupe_lines)
     result.hits = hits
     restored = restore_regions(compressed_masked, regions)
 
-    # 保护区保留率校验
-    if regions:
-        kept = sum(1 for r in regions if r.text in restored)
-        result.preserved_ratio = round(kept / len(regions), 4)
-    else:
-        result.preserved_ratio = 1.0
+    # 保护区保留率校验：占位符计数 + 顺序（见 verify_regions）
+    result.preserved_ratio = verify_regions(compressed_masked, regions)
 
     result.tokens_before = count(text, model)
     result.tokens_after = count(restored, model)
@@ -514,6 +577,7 @@ def strip_text(
     model: str = "gpt-4o",
     min_keep_ratio: float | None = None,
     preserve_prefix_lines: int = 0,
+    dedupe_lines: str = "consecutive",
 ) -> str:
     """应用冗余检测模式，在保留语义的前提下精简文本（支持 preserve_prefix_lines 保护 KV Cache）。"""
     if not text:
@@ -523,6 +587,7 @@ def strip_text(
         model=model,
         min_keep_ratio=min_keep_ratio,
         preserve_prefix_lines=preserve_prefix_lines,
+        dedupe_lines=dedupe_lines,
     ).compressed
 
 
@@ -757,9 +822,21 @@ def quick_slim(
     text: str,
     model: str = "gpt-4o",
     min_keep_ratio: float | None = None,
+    preserve_prefix_lines: int = 0,
+    dedupe_lines: str = "consecutive",
 ) -> CompressReport:
-    """快速瘦身：仅规则去冗余，离线执行无需 API"""
-    result = compress(text, model=model, min_keep_ratio=min_keep_ratio)
+    """快速瘦身：仅规则去冗余，离线执行无需 API。
+
+    preserve_prefix_lines 冻结前 N 行静态前缀（Prompt/KV Cache 友好），
+    与 compress/strip_text 口径一致。
+    """
+    result = compress(
+        text,
+        model=model,
+        min_keep_ratio=min_keep_ratio,
+        preserve_prefix_lines=preserve_prefix_lines,
+        dedupe_lines=dedupe_lines,
+    )
     return CompressReport(
         original=text,
         compressed=result.compressed,
