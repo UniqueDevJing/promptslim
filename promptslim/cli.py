@@ -3,7 +3,23 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
+
+
+def _import_rich():
+    """懒加载 rich（cli extra）；缺失时友好报错，不抛 traceback。"""
+    try:
+        from rich.console import Console
+        from rich.table import Table
+        from rich.text import Text
+    except ImportError:
+        print(
+            "CLI 表格输出需要 rich，请安装：pip install promptslim[cli]",
+            file=sys.stderr,
+        )
+        raise SystemExit(1) from None
+    return Console, Table, Text
 
 
 def _build_parser():
@@ -71,7 +87,7 @@ def cmd_count(args):
             from .cache import analyze
             cache_data = analyze(messages, args.model)
         except Exception as e:
-            from rich.console import Console
+            Console, _, _ = _import_rich()
             Console().print(f"[yellow]缓存分析失败: {e}[/]")
 
     if args.json:
@@ -80,8 +96,7 @@ def cmd_count(args):
             out["cache"] = cache_data.to_dict()
         print(json.dumps(out, ensure_ascii=False))
     else:
-        from rich.console import Console
-        from rich.table import Table
+        Console, Table, _ = _import_rich()
         c = Console()
         t = Table(title=f"Token 统计 — {args.model}")
         t.add_column("指标", style="cyan")
@@ -121,8 +136,7 @@ def cmd_slim(args):
 
 def _print_diff(result):
     """逐条规则命中报告：哪条规则删了哪段、删了多少 token"""
-    from rich.console import Console
-    from rich.table import Table
+    Console, Table, _ = _import_rich()
 
     c = Console()
     t = Table(title="规则命中报告（--diff）")
@@ -182,8 +196,7 @@ def cmd_compare(args):
     diff = ta_tok - tb_tok
     pct = round(diff / ta_tok * 100, 1) if ta_tok > 0 else 0
 
-    from rich.console import Console
-    from rich.table import Table
+    Console, Table, _ = _import_rich()
     c = Console()
     t = Table(title=f"Token 对比 — {args.model}")
     t.add_column("文本", style="cyan")
@@ -197,9 +210,7 @@ def cmd_compare(args):
 
 
 def _print_report(report):
-    from rich.console import Console
-    from rich.table import Table
-    from rich.text import Text
+    Console, Table, Text = _import_rich()
 
     d = report.to_dict()
     c = Console()
@@ -236,8 +247,7 @@ def _print_report(report):
 
 
 def _print_cache_table(cache_data):
-    from rich.console import Console
-    from rich.table import Table
+    Console, Table, _ = _import_rich()
 
     from .cache import CACHE_READ_MULT, CACHE_TTL, CACHE_WRITE_MULT
 

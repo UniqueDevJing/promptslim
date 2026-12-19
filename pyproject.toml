@@ -1,6 +1,6 @@
 [project]
 name = "promptslim"
-version = "0.4.1"
+version = "0.5.0"
 description = "AI Prompt Slimming Toolkit — reduce token consumption at the source before every API call. Conservative Chinese & English redundancy patterns, protected regions (code/JSON/numbers/negations), net-benefit fallback, Anthropic Prompt Caching analysis."
 readme = "README.md"
 license = {text = "MIT"}
@@ -22,12 +22,12 @@ classifiers = [
 ]
 dependencies = [
     "tiktoken>=0.7.0",
-    "httpx>=0.27.0",
-    "rich>=13.0.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0.0", "pytest-asyncio>=0.23.0", "openai>=1.0.0"]
+smart = ["httpx>=0.27.0"]
+cli = ["rich>=13.0.0"]
+dev = ["pytest>=8.0.0", "pytest-asyncio>=0.23.0", "openai>=1.0.0", "httpx>=0.27.0", "rich>=13.0.0"]
 
 [project.urls]
 Homepage = "https://github.com/UniqueDevJing/promptslim"
