@@ -148,6 +148,35 @@ def est_zh(text: str) -> int:
     return int(zh / 1.5 + en / 4)
 
 
+def _cost_candidates(model: str) -> list[str]:
+    name = (model or "").strip().lower()
+    if not name:
+        return []
+    cands = [name]
+    if "/" in name:  # 兼容 provider/model（如 openai/gpt-4o）
+        cands.append(name.rsplit("/", 1)[1])
+    return cands
+
+
+def resolve_cost_model(model: str) -> str:
+    """把模型名解析到 COST 表中的计价键（未匹配返回 default）。
+
+    支持带日期/版本后缀（如 gpt-4o-2024-08-06）与 provider/model 前缀：
+    先精确匹配，再按最长键做边界前缀匹配（后缀分隔符 - : @ .），
+    避免 gpt-4o-mini-2024-07-18 被错配到 gpt-4o 的价格。
+    """
+    known = sorted((k for k in COST if k != "default"), key=len, reverse=True)
+    for cand in _cost_candidates(model):
+        if cand in COST and cand != "default":
+            return cand
+    for cand in _cost_candidates(model):
+        for key in known:
+            if cand.startswith(key) and len(cand) > len(key) and cand[len(key)] in "-:@.":
+                return key
+    return "default"
+
+
 def cost(model: str, input_t: int, output_t: int) -> float:
-    in_c, out_c = COST.get(model, COST["default"])
+    key = resolve_cost_model(model)
+    in_c, out_c = COST[key]
     return input_t * in_c / 1e6 + output_t * out_c / 1e6
