@@ -129,7 +129,8 @@ def cmd_slim(args):
                             metadata={"fallback": result.fallback, "reason": result.reason})
     _print_report(report)
     if result.fallback:
-        print(f"[yellow]已回退原文：{result.reason}[/]")
+        Console, _, Text = _import_rich()
+        Console().print(Text(f"已回退原文：{result.reason}", style="yellow"))
     if args.diff or args.dry_run:
         _print_diff(result)
 
@@ -159,7 +160,7 @@ def _print_diff(result):
 
 
 def cmd_smart(args):
-    from .compressor import CompressReport, compress, smart_compress
+    from .compressor import CompressReport, compress, smart_compress_guarded
 
     text = _read_input(args.input)
 
@@ -168,13 +169,24 @@ def cmd_smart(args):
         if args.json:
             print(json.dumps(result.to_dict(), ensure_ascii=False))
         else:
-            print("[yellow]dry-run：未调用 LLM，仅展示规则压缩预览[/]")
+            Console, _, Text = _import_rich()
+            Console().print(Text("dry-run：未调用 LLM，仅展示规则压缩预览", style="yellow"))
             _print_diff(result)
         return
 
-    compressed = smart_compress(text, args.model, args.max_tokens,
-                                base_url=args.base_url, api_key=args.api_key)
-    report = CompressReport(original=text, compressed=compressed, model=args.model)
+    try:
+        smart_result = smart_compress_guarded(
+            text, args.model, args.max_tokens,
+            base_url=args.base_url, api_key=args.api_key,
+        )
+    except (ValueError, ImportError) as exc:
+        print(f"smart 压缩失败：{exc}", file=sys.stderr)
+        raise SystemExit(1) from None
+
+    report = CompressReport(
+        original=text, compressed=smart_result.text, model=args.model,
+        metadata=smart_result.to_dict(),
+    )
 
     if args.output:
         Path(args.output).write_text(report.compressed, encoding="utf-8")
@@ -183,6 +195,9 @@ def cmd_smart(args):
         print(json.dumps(report.to_dict(), ensure_ascii=False))
     else:
         _print_report(report)
+        if smart_result.fallback:
+            Console, _, Text = _import_rich()
+            Console().print(Text(f"LLM 压缩未采用，已回退规则压缩：{smart_result.reason}", style="yellow"))
 
 
 def cmd_compare(args):
