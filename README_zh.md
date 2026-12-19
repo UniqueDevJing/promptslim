@@ -8,7 +8,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/promptslim?style=flat-square)](https://pypi.org/project/promptslim/)
 [![Python](https://img.shields.io/pypi/pyversions/promptslim)](https://pypi.org/project/promptslim/)
 [![CI](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml/badge.svg)](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml)
-[![Tests](https://img.shields.io/badge/tests-86%20passed-brightgreen.svg)](#测试与质量)
+[![Tests](https://img.shields.io/badge/tests-96%20passed-brightgreen.svg)](#测试与质量)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Downloads](https://img.shields.io/pypi/dm/promptslim)](https://pypi.org/project/promptslim/)
 
@@ -18,7 +18,7 @@ Token 优化 · 成本节省 · Prompt 工程 · LLM 工具 · [English](README.
 
 </div>
 
-> 掘金详解：[PromptSlim v0.3.0](https://juejin.cn/post/7652277909156790272)（文章针对 v0.3.0，当前版本为 v0.5.0，新增保护区与净收益闸门）
+> 掘金详解：[PromptSlim v0.3.0](https://juejin.cn/post/7652277909156790272)（文章针对 v0.3.0，当前版本为 v0.6.0，新增保护区与净收益闸门）
 
 ## 目录
 
@@ -87,7 +87,7 @@ response = client.chat.completions.create(model="gpt-4o", messages=[...])
 promptslim.unpatch_openai()  # 卸载，恢复原始 SDK 方法
 ```
 
-缓存确定性：`system`/`developer` 永不压缩，`user`/`tool` 压缩是确定性纯函数——同一 messages 每轮产出逐字节相同输出，每轮重压历史不破坏 Prompt/KV Cache 前缀稳定性。`patch_openai(aggressive=True)` 将 tool 消息切换为有损删空模式，默认无损。
+缓存确定性：`system`/`developer` 永不压缩，`user`/`tool` 压缩是确定性纯函数——同一 messages 每轮产出逐字节相同输出，每轮重压历史不破坏 Prompt/KV Cache 前缀稳定性。`patch_openai(aggressive=True)` 将 tool 消息切换为有损删空模式，默认无损。content-parts 里的文本 part 会被压缩（非文本 part 原样透传）；Responses API 同样被 patch（`input` 压缩、`instructions` 静态前缀不压缩、`function_call_output` 走无损 tool JSON 打包）。
 
 > **警告：本次修复之前的版本不要在生产 prompt 上启用 `patch_openai()`。**
 > 这些版本的 `unpatch_openai()` 是空操作（模块级变量没有 `global` 声明，原始函数从未被记录），卸载无效；而且规则引擎没有保护区，可能删掉实义词、数字和否定词。请先升级再启用。
@@ -140,8 +140,8 @@ promptslim compare old.txt new.txt
 | 净收益闸门 | 压缩后 token 数没有减少、或保护区保留率低于阈值（`min_keep_ratio` / `PROMPTSLIM_MIN_KEEP_RATIO` / `--min-keep-ratio`，默认 100%）时回退原文 |
 | 智能压缩 | 可选的 LLM 语义压缩，在上下文溢出前压缩对话历史 |
 | Token 计数 | 基于 tiktoken；**仅 OpenAI 模型为原生精确编码**，Claude / DeepSeek / Qwen 为近似估算 |
-| 缓存分析 | 估算 Anthropic Prompt Caching 命中率 |
-| OpenAI 补丁 | `patch_openai()` / `unpatch_openai()` 在请求发出前改写 messages；静态角色不压缩、确定性输出保缓存前缀稳定 |
+| 缓存分析 | `analyze(messages, model, tools=..., ttl='5m'|'1h')` 按 tools → system → messages 累计前缀评估，含模型最小可缓存长度、易变内容（UUID/时间戳）检测与断点建议（最多 4 个） |
+| OpenAI 补丁 | `patch_openai()` / `unpatch_openai()` 在请求发出前改写 Chat Completions 与 Responses 请求；静态角色/`instructions` 不压缩、确定性输出保缓存前缀稳定 |
 | Tool JSON 紧凑化 | `compact_tool_json()` 默认真无损（`_pslim_packed` 标记打包、`expand_tool_json()` 往返、token 闸门）；`lossless=False` 为显式有损模式 |
 
 ```mermaid
@@ -214,7 +214,8 @@ Token 总量（gpt-4o，24 条样本）
 | `tests/test_promptslim.py` | 36 | 核心压缩、分词计数、缓存分析、CLI、patch/unpatch |
 | `tests/test_preserve_regions.py` | 38 | 保护区、净收益闸门、回退行为 |
 | `tests/test_prefix_and_json.py` | 12 | Prefix-Safe、无损/有损 Tool JSON、patch 缓存确定性 |
-| pytest 实测 | **86 passed** | 三个套件收集用例合计；CI 矩阵：Python 3.10 / 3.11 / 3.12 |
+| `tests/test_p1_cache_protection.py` | 10 | 累计前缀缓存分析、保护区校验、重复行模式、content-parts/Responses patch |
+| pytest 实测 | **96 passed** | 四个套件收集用例合计；CI 矩阵：Python 3.10 / 3.11 / 3.12 |
 
 ```bash
 pip install -e ".[dev]"
@@ -271,7 +272,7 @@ promptslim/
 ├── scripts/
 │   ├── benchmark.py           # 可复现基准（固定种子 + 内置语料）
 │   └── generate_demo_gif.py
-├── tests/                     # 86 个用例（核心 + 保护区 + 前缀/JSON）
+├── tests/                     # 96 个用例（核心 + 保护区 + 前缀/JSON + P1）
 ├── docs/assets/pipeline.svg   # README 动效流水线图
 ├── demo.gif / demo-new.png    # CLI 演示
 ├── pyproject.toml

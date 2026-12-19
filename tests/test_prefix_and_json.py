@@ -142,7 +142,7 @@ def test_patch_cache_safe_deterministic_and_static_roles_untouched(monkeypatch):
         {"role": "developer", "content": "其实请非常认真地遵守格式。"},
         {"role": "user", "content": "嗯，这个功能非常非常好用，基本上请详细说明。"},
         {"role": "tool", "content": json.dumps(_uniform_items(), ensure_ascii=False, indent=2)},
-        {"role": "user", "content": [{"type": "text", "text": "非常非常好"}]},
+        {"role": "user", "content": [{"type": "text", "text": "嗯，这个功能非常非常好用，基本上请详细说明。"}, {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}}]},
     ]
     try:
         Completions.create(object(), model="gpt-4o", messages=messages)
@@ -155,7 +155,9 @@ def test_patch_cache_safe_deterministic_and_static_roles_untouched(monkeypatch):
     assert json.dumps(sent1, ensure_ascii=False) == json.dumps(sent2, ensure_ascii=False)
     assert sent1[0] == messages[0]  # system 不压缩
     assert sent1[1] == messages[1]  # developer 不压缩
-    assert sent1[4] == messages[4]  # content-parts 原样透传
+    # content-parts 文本 part 被压缩，非文本 part 原样透传
+    assert sent1[4]["content"][0]["text"] != messages[4]["content"][0]["text"]
+    assert sent1[4]["content"][1] == messages[4]["content"][1]
     # tool 默认无损：空值保留且可往返
     assert expand_tool_json(sent1[3]["content"]) == _uniform_items()
 
