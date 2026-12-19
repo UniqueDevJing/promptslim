@@ -18,7 +18,7 @@ Token 优化 · 成本节省 · Prompt 工程 · LLM 工具 · [English](README.
 
 </div>
 
-> 掘金详解：[PromptSlim v0.3.0](https://juejin.cn/post/7652277909156790272)（文章针对 v0.3.0，当前版本为 v0.6.0，新增保护区与净收益闸门）
+> 掘金详解：[PromptSlim v0.3.0](https://juejin.cn/post/7652277909156790272)（文章针对 v0.3.0，当前版本为 v0.7.0，新增保护区与净收益闸门）
 
 ## 目录
 
@@ -207,6 +207,25 @@ Token 总量（gpt-4o，24 条样本）
 节省比例完全取决于 prompt 本身有多冗余，上表是这份内置语料的结果，**不是对你流量的承诺**。
 保留率用独立于本库保护区逻辑的正则重新提取后比对，不复用库内部实现。
 
+## 内容路由、预算式 API 与 smart 护栏（v0.7.0）
+
+- `classify_content(text)` / `route_compress(text)`：确定性分治——
+  JSON 走真无损 tool-JSON 紧凑，日志折叠连续重复行（带 `[repeated xN]`
+  显式标记），代码只做空白整理不跑散文规则，散文走规则压缩+保护区。
+  任一路线无净收益回退原文。
+- `compress_to_budget(text, target_tokens=... | rate=...)`：路由压缩 →
+  全量去重 → 抽取式删分句/行（含数字/否定的优先保留）→ 带标记尾部
+  截断的阶梯策略。抽取/截断是有损的，`strategy` 如实标注，`achieved`
+  表示是否达到预算；已在预算内原样返回。
+- `smart_compress_guarded(...)` 返回 `SmartResult`：保护区先掩码、输出
+  占位符计数+顺序校验、数据包裹注入隔离、输出预算校验，任何失败回退
+  规则压缩并在 `reason` 显式标记。`smart_compress()` 签名不变。
+- `promptslim.evals.run_evals()`：内置样本三档离线评测（none/rules/
+  budget70）。当前本地数字：rules 档事实保留 100%、token 比 0.86；
+  budget70 事实保留 66.7%、token 比 0.59——强压预算必然有损，已实测
+  标注。这是本地确定性代理指标，**不是**下游 LLM 任务准确率；真实
+  下游评测需 API key + 公开集。
+
 ## 测试与质量
 
 | 套件 | 用例数 | 覆盖重点 |
@@ -215,7 +234,7 @@ Token 总量（gpt-4o，24 条样本）
 | `tests/test_preserve_regions.py` | 38 | 保护区、净收益闸门、回退行为 |
 | `tests/test_prefix_and_json.py` | 12 | Prefix-Safe、无损/有损 Tool JSON、patch 缓存确定性 |
 | `tests/test_p1_cache_protection.py` | 10 | 累计前缀缓存分析、保护区校验、重复行模式、content-parts/Responses patch |
-| pytest 实测 | **96 passed** | 四个套件收集用例合计；CI 矩阵：Python 3.10 / 3.11 / 3.12 |
+| pytest 实测 | **108 passed** | 四个套件收集用例合计；CI 矩阵：Python 3.10 / 3.11 / 3.12 |
 
 ```bash
 pip install -e ".[dev]"
@@ -272,7 +291,7 @@ promptslim/
 ├── scripts/
 │   ├── benchmark.py           # 可复现基准（固定种子 + 内置语料）
 │   └── generate_demo_gif.py
-├── tests/                     # 96 个用例（核心 + 保护区 + 前缀/JSON + P1）
+├── tests/                     # 108 个用例（核心 + 保护区 + 前缀/JSON + P1 + P2）
 ├── docs/assets/pipeline.svg   # README 动效流水线图
 ├── demo.gif / demo-new.png    # CLI 演示
 ├── pyproject.toml

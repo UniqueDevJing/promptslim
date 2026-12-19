@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.7.0] - 2026-12-19
+
+### Added
+- Content routing: `classify_content` / `route_compress` (JSON → lossless
+  compaction, log → repeat collapse with markers, code → whitespace tidy
+  only, prose → rule compression); no-gain routes fall back to original.
+- Budget API: `compress_to_budget(target_tokens=|rate=)` ladder
+  (routing → dedupe-all → extractive → marked truncation), lossy stages
+  labelled in `strategy`, `achieved` flag, untouched when within budget.
+- `smart_compress_guarded` returning `SmartResult`: protected-region
+  masking + placeholder verification, injection isolation, budget check,
+  marked fallback to rule compression on any failure.
+- `promptslim.evals.run_evals()`: offline deterministic three-tier eval
+  (none/rules/budget70) with annotated key facts — a local proxy metric,
+  explicitly not downstream LLM accuracy. Rules tier: 100% fact retention
+  at 0.86 token ratio; budget70: 66.7% at 0.59 (lossy, measured).
+
 ## [0.6.0] - 2026-12-19
 
 ### Changed

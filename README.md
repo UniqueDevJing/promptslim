@@ -201,6 +201,30 @@ Per-sample savings distribution (min 0% / mean 11.2% / max 35.3%)
 
 Savings depend entirely on how redundant your prompts are; the range above is what this corpus produces, not a promise about your traffic. Retention is measured with regexes independent of the library's own protection logic.
 
+## Content routing, budget API & guarded smart compression (v0.7.0)
+
+- `classify_content(text)` / `route_compress(text)`: deterministic routing —
+  JSON → lossless tool-JSON compaction, logs → consecutive-repeat collapse
+  with explicit `[repeated xN]` markers, code → whitespace tidy only
+  (no prose rules), prose → rule compression with protected regions.
+  No net gain on a route falls back to the original text.
+- `compress_to_budget(text, target_tokens=... | rate=...)`: ladder of
+  routing → full dedupe → extractive clause/line dropping (number/negation
+  lines kept longest) → marked tail truncation. Extractive/truncate stages
+  are lossy and labelled in `strategy`; `achieved` reports whether the
+  target was met. Already within budget returns the text untouched.
+- `smart_compress_guarded(...)` returns `SmartResult`: protected regions are
+  masked before the LLM call and placeholder count/order is verified in the
+  output, the payload is wrapped as data (injection isolation), output is
+  budget-checked, and every failure falls back to rule compression with an
+  explicit `reason` marker. `smart_compress()` keeps its string signature.
+- `promptslim.evals.run_evals()`: offline three-tier eval (none / rules /
+  budget70) over built-in samples with annotated key facts. Current local
+  numbers: rules tier fact retention 100% at token ratio 0.86; budget70
+  fact retention 66.7% at ratio 0.59 — budget forcing is lossy, by design
+  and measured. This is a local deterministic proxy, **not** downstream
+  LLM task accuracy; real downstream evals need an API key and a public set.
+
 ## Tests & quality
 
 | Suite | Cases | Focus |
@@ -209,7 +233,7 @@ Savings depend entirely on how redundant your prompts are; the range above is wh
 | `tests/test_preserve_regions.py` | 38 | protected regions, net-benefit gate, fallback behaviour |
 | `tests/test_prefix_and_json.py` | 12 | Prefix-Safe, lossless/lossy tool JSON, patch cache-safety |
 | `tests/test_p1_cache_protection.py` | 10 | cumulative-prefix cache analysis, region verification, dup-line modes, content-parts/Responses patch |
-| Total (`pytest` run) | **96 passed** | collected cases across the four suites; CI matrix: Python 3.10 / 3.11 / 3.12 |
+| Total (`pytest` run) | **108 passed** | collected cases across the four suites; CI matrix: Python 3.10 / 3.11 / 3.12 |
 
 ```bash
 pip install -e ".[dev]"
