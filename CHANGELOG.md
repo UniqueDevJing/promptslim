@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Fixed
+- CLI file inputs are capped at 10 MiB; explicit `file:` paths and legacy
+  direct paths now reject missing/unreadable/oversized files with exit code 1
+  and a friendly stderr message instead of a traceback.
+- `promptslim compare` now shows the correct sign when the second text has
+  more characters or tokens than the first.
 - `tokenizer.cost()` now resolves dated/versioned and `provider/model` names
   to the longest matching `COST` key instead of charging `default` pricing.
 - CLI rich markup is no longer printed literally for slim fallback and smart

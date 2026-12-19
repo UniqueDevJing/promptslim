@@ -8,7 +8,7 @@ Two lines of Python, or a one-line patch to your existing OpenAI client.
 [![PyPI version](https://img.shields.io/pypi/v/promptslim?style=flat-square)](https://pypi.org/project/promptslim/)
 [![Python](https://img.shields.io/pypi/pyversions/promptslim)](https://pypi.org/project/promptslim/)
 [![CI](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml/badge.svg)](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml)
-[![Tests](https://img.shields.io/badge/tests-114%20passed-brightgreen.svg)](#tests--quality)
+[![Tests](https://img.shields.io/badge/tests-120%20passed-brightgreen.svg)](#tests--quality)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Downloads](https://img.shields.io/pypi/dm/promptslim)](https://pypi.org/project/promptslim/)
 
@@ -97,6 +97,8 @@ promptslim slim prompt.txt -o out.txt --dry-run  # analyse only, write nothing
 promptslim smart long_chat.json -m gpt-4o-mini   # LLM-powered compression
 promptslim compare old.txt new.txt               # before/after diff
 ```
+
+File inputs can use the explicit `file:` prefix (`promptslim slim file:prompt.txt`); passing an existing file path directly is still supported for backward compatibility. Input files are capped at 10 MiB, and missing/unreadable/oversized files exit with code 1 and a friendly stderr message.
 
 ### Actual output
 
@@ -235,7 +237,8 @@ Savings depend entirely on how redundant your prompts are; the range above is wh
 | `tests/test_p1_cache_protection.py` | 10 | cumulative-prefix cache analysis, region verification, dup-line modes, content-parts/Responses patch |
 | `tests/test_p1_cost_cli.py` | 6 | dated/provider cost resolution, CLI rich output and smart guard fallback |
 | `tests/test_p2_routing_budget_evals.py` | 12 | content routing, budget API, guarded smart compression, offline evals |
-| Total (`pytest` run) | **114 passed** | collected cases across the six suites; CI matrix: Python 3.10 / 3.11 / 3.12 |
+| `tests/test_p2_cli_input.py` | 6 | CLI file input size cap, friendly errors, compare delta signs |
+| Total (`pytest` run) | **120 passed** | collected cases across the seven suites; CI matrix: Python 3.10 / 3.11 / 3.12 |
 
 ```bash
 pip install -e ".[dev]"
@@ -305,7 +308,7 @@ promptslim/
 ├── scripts/
 │   ├── benchmark.py        # reproducible benchmark (fixed seed, built-in corpus)
 │   └── generate_demo_gif.py
-├── tests/                  # 114 tests (core + protected regions + prefix/JSON + P1 + P2)
+├── tests/                  # 120 tests (core + protected regions + prefix/JSON + P1 + P2)
 ├── docs/assets/pipeline.svg  # animated pipeline diagram
 ├── demo.gif / demo-new.png   # CLI demo
 ├── .github/workflows/        # CI: test matrix + PyPI publish
