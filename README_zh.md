@@ -8,7 +8,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/promptslim?style=flat-square)](https://pypi.org/project/promptslim/)
 [![Python](https://img.shields.io/pypi/pyversions/promptslim)](https://pypi.org/project/promptslim/)
 [![CI](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml/badge.svg)](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml)
-[![Tests](https://img.shields.io/badge/tests-96%20passed-brightgreen.svg)](#测试与质量)
+[![Tests](https://img.shields.io/badge/tests-114%20passed-brightgreen.svg)](#测试与质量)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Downloads](https://img.shields.io/pypi/dm/promptslim)](https://pypi.org/project/promptslim/)
 
@@ -234,7 +234,9 @@ Token 总量（gpt-4o，24 条样本）
 | `tests/test_preserve_regions.py` | 38 | 保护区、净收益闸门、回退行为 |
 | `tests/test_prefix_and_json.py` | 12 | Prefix-Safe、无损/有损 Tool JSON、patch 缓存确定性 |
 | `tests/test_p1_cache_protection.py` | 10 | 累计前缀缓存分析、保护区校验、重复行模式、content-parts/Responses patch |
-| pytest 实测 | **108 passed** | 四个套件收集用例合计；CI 矩阵：Python 3.10 / 3.11 / 3.12 |
+| `tests/test_p1_cost_cli.py` | 6 | 带日期/前缀模型计价解析、CLI 富文本输出与 smart 回退提示 |
+| `tests/test_p2_routing_budget_evals.py` | 12 | 内容路由、预算压缩 API、受保护 smart 压缩、离线评测 |
+| pytest 实测 | **114 passed** | 六个套件收集用例合计；CI 矩阵：Python 3.10 / 3.11 / 3.12 |
 
 ```bash
 pip install -e ".[dev]"
@@ -247,6 +249,7 @@ python -m pytest tests/ -v
 - `count_message()` / `count_messages()` 计入 Chat 格式开销：每条消息 +3 token（role/分隔符），整轮对话 +3 token 回复引导。这是 OpenAI 公开口径，对其它厂商**仅为估算**。
 - 只有 OpenAI 系模型使用其原生 BPE（gpt-4o/o1/o3 → `o200k_base`，gpt-4/gpt-3.5 → `cl100k_base`）；Claude / DeepSeek / Qwen 没有可离线使用的公开分词器，统一用 `cl100k_base` **近似，不是精确计数**。可用 `promptslim.tokenizer.is_native(model)` 判断。
 - 离线：tiktoken 首次加载会联网下载 BPE。把缓存目录指向 `TIKTOKEN_CACHE_DIR` 即可完全离线；设置 `PROMPTSLIM_OFFLINE=1` 时，编码器不可用会回退到字符估算且不再重试下载。
+- `cost(model, input_t, output_t)` 支持精确名、`provider/model` 前缀及带日期/版本后缀的模型名（按最长边界匹配，如 `gpt-4o-mini-2024-07-18`）；未知模型回退 `default` 价。
 
 ## 冗余模式覆盖
 
@@ -291,7 +294,7 @@ promptslim/
 ├── scripts/
 │   ├── benchmark.py           # 可复现基准（固定种子 + 内置语料）
 │   └── generate_demo_gif.py
-├── tests/                     # 108 个用例（核心 + 保护区 + 前缀/JSON + P1 + P2）
+├── tests/                     # 114 个用例（核心 + 保护区 + 前缀/JSON + P1 + P2）
 ├── docs/assets/pipeline.svg   # README 动效流水线图
 ├── demo.gif / demo-new.png    # CLI 演示
 ├── pyproject.toml

@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- `tokenizer.cost()` now resolves dated/versioned and `provider/model` names
+  to the longest matching `COST` key instead of charging `default` pricing.
+- CLI rich markup is no longer printed literally for slim fallback and smart
+  dry-run messages; `promptslim smart` uses the guarded compressor, reports
+  fallback reasons, and exits cleanly when the API key/config is missing.
+- README test matrix and badges synced with the actual collected suite counts.
+
 ## [0.7.0] - 2026-12-19
 
 ### Added

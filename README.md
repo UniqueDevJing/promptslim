@@ -8,7 +8,7 @@ Two lines of Python, or a one-line patch to your existing OpenAI client.
 [![PyPI version](https://img.shields.io/pypi/v/promptslim?style=flat-square)](https://pypi.org/project/promptslim/)
 [![Python](https://img.shields.io/pypi/pyversions/promptslim)](https://pypi.org/project/promptslim/)
 [![CI](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml/badge.svg)](https://github.com/UniqueDevJing/promptslim/actions/workflows/python-test.yml)
-[![Tests](https://img.shields.io/badge/tests-96%20passed-brightgreen.svg)](#tests--quality)
+[![Tests](https://img.shields.io/badge/tests-114%20passed-brightgreen.svg)](#tests--quality)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Downloads](https://img.shields.io/pypi/dm/promptslim)](https://pypi.org/project/promptslim/)
 
@@ -233,7 +233,9 @@ Savings depend entirely on how redundant your prompts are; the range above is wh
 | `tests/test_preserve_regions.py` | 38 | protected regions, net-benefit gate, fallback behaviour |
 | `tests/test_prefix_and_json.py` | 12 | Prefix-Safe, lossless/lossy tool JSON, patch cache-safety |
 | `tests/test_p1_cache_protection.py` | 10 | cumulative-prefix cache analysis, region verification, dup-line modes, content-parts/Responses patch |
-| Total (`pytest` run) | **108 passed** | collected cases across the four suites; CI matrix: Python 3.10 / 3.11 / 3.12 |
+| `tests/test_p1_cost_cli.py` | 6 | dated/provider cost resolution, CLI rich output and smart guard fallback |
+| `tests/test_p2_routing_budget_evals.py` | 12 | content routing, budget API, guarded smart compression, offline evals |
+| Total (`pytest` run) | **114 passed** | collected cases across the six suites; CI matrix: Python 3.10 / 3.11 / 3.12 |
 
 ```bash
 pip install -e ".[dev]"
@@ -246,6 +248,7 @@ python -m pytest tests/ -v
 - `count_message()` / `count_messages()` add the chat-format overhead: +3 tokens per message (role + separators) and +3 tokens of reply priming per conversation. This follows the publicly documented OpenAI chat accounting and is an **estimate** for other providers.
 - Only OpenAI models use their native BPE encoding (`o200k_base` for gpt-4o/o1/o3, `cl100k_base` for gpt-4/gpt-3.5). Claude, DeepSeek and Qwen have no publicly available offline tokenizer, so they are approximated with `cl100k_base` — **not exact**. Use `promptslim.tokenizer.is_native(model)` to check.
 - Offline use: tiktoken downloads BPE files on first use. Point `TIKTOKEN_CACHE_DIR` at a pre-populated cache directory to run fully offline; set `PROMPTSLIM_OFFLINE=1` to make an unavailable encoder fall back to a character-based estimate instead of retrying downloads.
+- `cost(model, input_t, output_t)` resolves exact names, `provider/model` forms, and dated/versioned variants (longest boundary match, e.g. `gpt-4o-mini-2024-07-18`) to the `COST` table; unknown models fall back to `default`.
 
 ## Compared to alternatives
 
@@ -302,7 +305,7 @@ promptslim/
 ├── scripts/
 │   ├── benchmark.py        # reproducible benchmark (fixed seed, built-in corpus)
 │   └── generate_demo_gif.py
-├── tests/                  # 96 tests (core + protected regions + prefix/JSON + P1)
+├── tests/                  # 114 tests (core + protected regions + prefix/JSON + P1 + P2)
 ├── docs/assets/pipeline.svg  # animated pipeline diagram
 ├── demo.gif / demo-new.png   # CLI demo
 ├── .github/workflows/        # CI: test matrix + PyPI publish
