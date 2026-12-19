@@ -6,6 +6,9 @@ import json
 import sys
 from pathlib import Path
 
+# 单个输入文件的大小上限（字节），防止误读超大文件撑爆内存
+MAX_INPUT_BYTES = 10 * 1024 * 1024
+
 
 def _import_rich():
     """懒加载 rich（cli extra）；缺失时友好报错，不抛 traceback。"""
@@ -65,18 +68,53 @@ def _build_parser():
     return p
 
 
+def _read_file(path: str) -> str:
+    p = Path(path)
+    if not p.is_file():
+        raise ValueError(f"文件不存在或不是普通文件: {path}")
+    size = p.stat().st_size
+    if size > MAX_INPUT_BYTES:
+        raise ValueError(f"输入文件过大（{size} 字节，上限 {MAX_INPUT_BYTES} 字节）: {path}")
+    with p.open("rb") as f:
+        data = f.read(MAX_INPUT_BYTES + 1)
+    if len(data) > MAX_INPUT_BYTES:
+        raise ValueError(f"输入文件过大（超过上限 {MAX_INPUT_BYTES} 字节）: {path}")
+    return data.decode("utf-8")
+
+
 def _read_input(raw: str) -> str:
     if raw.startswith("file:"):
-        return Path(raw[5:]).read_text(encoding="utf-8")
-    if Path(raw).exists():
-        return Path(raw).read_text(encoding="utf-8")
+        return _read_file(raw[5:])
+    try:
+        is_file = Path(raw).is_file()
+    except (OSError, ValueError):
+        return raw
+    if is_file:
+        # 兼容旧的“直接传文件路径”用法，但同样受大小上限保护
+        return _read_file(raw)
     return raw
+
+
+def _load_input(raw: str) -> str:
+    try:
+        return _read_input(raw)
+    except (OSError, ValueError) as exc:
+        print(f"输入读取失败：{exc}", file=sys.stderr)
+        raise SystemExit(1) from None
+
+
+def _signed_delta(diff: int) -> str:
+    if diff > 0:
+        return f"-{diff}"
+    if diff < 0:
+        return f"+{abs(diff)}"
+    return "0"
 
 
 def cmd_count(args):
     from .tokenizer import cost, count
 
-    text = _read_input(args.input)
+    text = _load_input(args.input)
     tokens = count(text, args.model)
     cost_val = cost(args.model, tokens, 0)
 
@@ -113,7 +151,7 @@ def cmd_count(args):
 def cmd_slim(args):
     from .compressor import compress
 
-    text = _read_input(args.input)
+    text = _load_input(args.input)
     result = compress(text, model=args.model, min_keep_ratio=args.min_keep_ratio)
 
     if args.output and not args.dry_run:
@@ -162,7 +200,7 @@ def _print_diff(result):
 def cmd_smart(args):
     from .compressor import CompressReport, compress, smart_compress_guarded
 
-    text = _read_input(args.input)
+    text = _load_input(args.input)
 
     if args.dry_run:
         result = compress(text, model=args.model)
@@ -203,8 +241,8 @@ def cmd_smart(args):
 def cmd_compare(args):
     from .tokenizer import count
 
-    ta = _read_input(args.a)
-    tb = _read_input(args.b)
+    ta = _load_input(args.a)
+    tb = _load_input(args.b)
     ta_tok = count(ta, args.model)
     tb_tok = count(tb, args.model)
 
@@ -219,7 +257,7 @@ def cmd_compare(args):
     t.add_column("Token 数", style="yellow")
     t.add_row("原始", str(len(ta)), str(ta_tok))
     t.add_row("对比", str(len(tb)), str(tb_tok))
-    t.add_row("差异", f"-{abs(len(ta) - len(tb))}", f"-{diff}" if diff > 0 else f"+{abs(diff)}")
+    t.add_row("差异", _signed_delta(len(ta) - len(tb)), _signed_delta(diff))
     t.add_row("节省比例", "", f"{pct}%")
     c.print(t)
 
